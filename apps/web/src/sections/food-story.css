@@ -1,0 +1,124 @@
+.story {
+  background: var(--terracotta);
+  color: var(--ivory);
+  min-height: 100svh;
+  padding: calc(var(--header-h) + 2.5rem) var(--gutter) 4rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(1.5rem, 4vh, 2.5rem);
+}
+
+.story-copy {
+  text-align: center;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.story-title {
+  margin: 0.7rem 0 1rem;
+  font-size: var(--fs-h2);
+  font-weight: 520;
+}
+
+.story-lead {
+  max-width: 38rem;
+  margin-inline: auto;
+  color: var(--cream-muted);
+  font-size: var(--fs-lead);
+}
+
+.story-stage {
+  width: min(1100px, 100%);
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: clamp(0.75rem, 2vw, 1.75rem);
+  align-items: center;
+}
+
+.story-pizza {
+  width: min(440px, 42vw);
+  filter: drop-shadow(0 30px 40px rgba(70, 18, 8, 0.35));
+}
+
+.story-notes {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1.1rem, 3vh, 2rem);
+}
+
+.story-note {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.story-notes-left .story-note {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.story-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.story-label strong {
+  font-family: var(--font-serif);
+  font-weight: 520;
+  font-size: clamp(1.05rem, 1.4vw, 1.3rem);
+  letter-spacing: -0.02em;
+}
+
+.story-label em {
+  font-style: normal;
+  font-size: 0.82rem;
+  color: var(--cream-muted);
+}
+
+.story-rule {
+  display: block;
+  width: clamp(36px, 6vw, 92px);
+  height: 1px;
+  background: var(--line-light);
+  transform-origin: left center;
+  flex: none;
+}
+
+.story-notes-left .story-rule {
+  transform-origin: right center;
+}
+
+@media (max-width: 899px) {
+  .story {
+    min-height: auto;
+    padding-bottom: 4.5rem;
+  }
+
+  .story-stage {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .story-pizza {
+    width: min(340px, 78vw);
+    order: -1;
+  }
+
+  .story-notes-left,
+  .story-notes-right {
+    width: min(420px, 100%);
+  }
+
+  .story-note,
+  .story-notes-left .story-note {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .story-rule {
+    display: none;
+  }
+}

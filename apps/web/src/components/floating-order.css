@@ -1,0 +1,34 @@
+.floating-order {
+  position: fixed;
+  z-index: 45;
+  right: 1.4rem;
+  bottom: 1.4rem;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--terracotta);
+  color: var(--ivory);
+  box-shadow: 0 12px 30px -10px rgba(140, 49, 32, 0.75);
+  transition: transform 0.25s var(--ease-out), background 0.25s var(--ease-out);
+}
+
+.floating-order svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.floating-order:hover {
+  background: var(--terracotta-deep);
+  transform: translateY(-2px);
+}
+
+@media (max-width: 600px) {
+  .floating-order {
+    right: 1rem;
+    bottom: 1rem;
+    width: 42px;
+    height: 42px;
+  }
+}

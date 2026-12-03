@@ -1,0 +1,31 @@
+{
+  "name": "good-vibes-cafe",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/cafe-site",
+    "apps/admin"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@goodvibes/api",
+    "dev:site": "npm run dev --workspace=@goodvibes/cafe-site",
+    "dev:admin": "npm run dev --workspace=@goodvibes/admin",
+    "build:api": "npm run build --workspace=@goodvibes/api",
+    "build:site": "npm run build --workspace=@goodvibes/cafe-site",
+    "deploy:site": "npm run build:site && firebase deploy --only hosting",
+    "build:admin": "npm run build --workspace=@goodvibes/admin",
+    "build": "npm run build:api && npm run build:site && npm run build:admin",
+    "media:build": "npm run media --workspace=@goodvibes/cafe-site",
+    "db:local": "node scripts/local-postgres.mjs",
+    "db:generate": "npm run db:generate --workspace=@goodvibes/api",
+    "db:push": "npm run db:push --workspace=@goodvibes/api",
+    "db:seed": "npm run db:seed --workspace=@goodvibes/api"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^18.4.0-beta.17"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

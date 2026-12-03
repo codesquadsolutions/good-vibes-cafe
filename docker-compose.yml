@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: good-vibes-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: goodvibes
+      POSTGRES_PASSWORD: goodvibes_dev
+      POSTGRES_DB: good_vibes_cafe
+    ports:
+      - '5433:5432'
+    volumes:
+      - good_vibes_pg_data:/var/lib/postgresql/data
+
+volumes:
+  good_vibes_pg_data:

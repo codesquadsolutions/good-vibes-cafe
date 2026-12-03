@@ -1,0 +1,618 @@
+.film {
+  height: 100svh;
+  background: var(--ivory);
+}
+
+.film-stage {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  perspective: 1100px;
+  background: var(--ivory);
+}
+
+.film-ribbon {
+  position: relative;
+  width: 100%;
+  will-change: transform;
+}
+
+.band {
+  position: relative;
+  width: 100%;
+}
+
+/* ========================================================
+   BAND 1 — WARM IVORY HERO (Frames 1-6)
+   ======================================================== */
+.band-hero {
+  height: 100svh;
+  background:
+    radial-gradient(ellipse at 72% 76%, rgba(255, 252, 245, 0.95) 0%, rgba(235, 228, 214, 0.55) 42%, transparent 72%),
+    linear-gradient(125deg, #f3efe6 0%, #eae4d8 64%, #e2dacb 100%);
+  display: flex;
+  align-items: center;
+}
+
+.hero-inner {
+  width: 100%;
+  max-width: 1380px;
+  margin-inline: auto;
+  padding: calc(var(--header-h) + 1rem) var(--gutter) 3rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(260px, 0.95fr);
+  align-items: center;
+  gap: 2rem;
+}
+
+.hero-copy {
+  max-width: 580px;
+  position: relative;
+  z-index: 2;
+}
+
+.hero-eyebrow {
+  color: var(--terracotta);
+  margin-bottom: 0.65rem;
+}
+
+.hero-title {
+  font-size: clamp(3.1rem, 6.2vw, 6.2rem);
+  font-weight: 660;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+  color: #211a16;
+  margin: 0 0 1.25rem;
+}
+
+.hero-sub {
+  font-size: clamp(1rem, 1.2vw, 1.15rem);
+  color: var(--ink-muted);
+  margin-bottom: 1.5rem;
+}
+
+.hero-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-bottom: 0.2rem;
+  border-bottom: 1.5px solid #211a16;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: #211a16;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.hero-link svg {
+  width: 1rem;
+  height: 1rem;
+  transition: transform 0.25s var(--ease-out);
+}
+
+.hero-link:hover {
+  color: var(--terracotta);
+  border-color: var(--terracotta);
+}
+
+.hero-link:hover svg {
+  transform: translateX(4px);
+}
+
+.hero-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 1.85rem;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.hero-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--terracotta);
+}
+
+/* ========================================================
+   BAND 2 — BURNT TERRACOTTA "MADE OF GOOD THINGS." (Frames 7-16)
+   ======================================================== */
+.band-story {
+  height: 176svh;
+  background: linear-gradient(180deg, #b34d35 0%, #a9442e 55%, #9f3e29 100%);
+  color: var(--ivory);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(var(--header-h) + 3.2rem) var(--gutter) 10.5rem;
+}
+
+.story-header {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(200px, 0.8fr);
+  align-items: start;
+  gap: 2rem;
+}
+
+.story-eyebrow {
+  color: rgba(245, 240, 229, 0.8);
+  margin-bottom: 0.5rem;
+}
+
+.story-h2 {
+  font-size: clamp(3rem, 5.6vw, 5.4rem);
+  font-weight: 660;
+  letter-spacing: -0.035em;
+  line-height: 0.96;
+  color: #1f1916;
+  margin: 0 0 1rem;
+}
+
+.story-sub {
+  font-size: clamp(1rem, 1.25vw, 1.18rem);
+  color: rgba(245, 240, 229, 0.92);
+  max-width: 34rem;
+}
+
+.story-loop-wrap {
+  justify-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-top: 2.2rem;
+}
+
+.story-loop-label {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(245, 240, 229, 0.85);
+  margin-bottom: 0.2rem;
+}
+
+.story-loop-svg {
+  width: min(240px, 24vw);
+  height: auto;
+}
+
+/* Lower part of Terracotta: centered pizza assembly + 6 architectural callouts */
+.story-assembly-band {
+  position: relative;
+  width: 100%;
+  max-width: 1180px;
+  height: 92svh;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: calc(var(--header-h) + 0.6rem);
+}
+
+.story-top-caption {
+  font-size: clamp(0.95rem, 1.2vw, 1.12rem);
+  color: rgba(245, 240, 229, 0.92);
+  letter-spacing: 0.01em;
+  text-align: center;
+  margin-bottom: 1rem;
+}
+
+.callouts-stage {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  max-height: 540px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.callouts-svg {
+  width: 100%;
+  height: 100%;
+  max-width: 1040px;
+  pointer-events: none;
+}
+
+.callouts-col {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.callout-label {
+  position: absolute;
+  width: 190px;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.callouts-col-left .callout-label {
+  left: 0;
+  text-align: left;
+}
+
+.callouts-col-right .callout-label {
+  right: 0;
+  text-align: right;
+}
+
+.callout-label strong {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ivory);
+  line-height: 1.2;
+}
+
+.callout-label span {
+  font-size: 0.78rem;
+  color: rgba(245, 240, 229, 0.72);
+  line-height: 1.3;
+}
+
+/* ========================================================
+   BAND 3 — OVEN MOUTH SEAM + DARK CHARCOAL (Frames 16-20)
+   ======================================================== */
+.band-oven {
+  height: 100svh;
+  background: #1f1e1b;
+  color: var(--ivory);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-inline: var(--gutter);
+  z-index: 6;
+}
+
+.oven-hearth {
+  width: min(760px, 86vw);
+  margin-top: -108px;
+  position: relative;
+  z-index: 8;
+}
+
+.oven-bezel {
+  padding: 18px 28px 14px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #9d9991 0%, #7d7972 48%, #5b5751 100%);
+  box-shadow:
+    0 24px 54px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.45);
+}
+
+.oven-window {
+  position: relative;
+  height: clamp(148px, 24vh, 218px);
+  overflow: hidden;
+  border-radius: 4px;
+  background: #160c07;
+  box-shadow: inset 0 14px 28px rgba(0, 0, 0, 0.85);
+}
+
+.oven-window img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 64%;
+}
+
+.oven-glow-overlay {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 60%, rgba(255, 160, 60, 0.28), transparent 68%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.oven-copy {
+  margin-top: clamp(2.4rem, 7vh, 4.5rem);
+  text-align: center;
+  max-width: 640px;
+}
+
+.oven-copy h2 {
+  font-size: clamp(2.6rem, 5vw, 4.4rem);
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  margin-bottom: 0.75rem;
+}
+
+.oven-copy p {
+  color: rgba(245, 240, 229, 0.72);
+  font-size: var(--fs-lead);
+  margin-bottom: 1.6rem;
+}
+
+/* ========================================================
+   BAND 4 — FINALE: CHARCOAL + IVORY STRIP + ORDER CARD (Frames 21-25)
+   ======================================================== */
+.band-finale {
+  height: 100svh;
+  background: #1f1e1b;
+  color: var(--ivory);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(var(--header-h) + 2rem) var(--gutter) 2.2rem;
+  overflow: hidden;
+}
+
+.finale-flourish {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: min(1180px, 96vw);
+  pointer-events: none;
+}
+
+.finale-ivory-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 23%;
+  background: #efece3;
+  z-index: 1;
+}
+
+.finale-top {
+  position: relative;
+  z-index: 3;
+  text-align: center;
+}
+
+.finale-top h2 {
+  font-size: clamp(2.4rem, 4.8vw, 4.2rem);
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  margin-bottom: 0.45rem;
+}
+
+.finale-top p {
+  color: rgba(245, 240, 229, 0.72);
+  font-size: 1rem;
+}
+
+.finale-showcase {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-top: auto;
+}
+
+.finale-pizza {
+  width: min(460px, 48vh, 80vw);
+  position: relative;
+  z-index: 4;
+  margin-bottom: -4.4rem;
+  filter: drop-shadow(0 30px 32px rgba(0, 0, 0, 0.55));
+}
+
+.finale-card {
+  position: relative;
+  z-index: 3;
+  width: min(340px, 86vw);
+  padding: 5.1rem 1.5rem 1.4rem;
+  border-radius: 18px;
+  background: #f8f5ee;
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.42);
+}
+
+.finale-card-title {
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: #1f1916;
+  margin-bottom: 0.25rem;
+}
+
+.finale-card-meta {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  margin-bottom: 1.1rem;
+}
+
+.finale-card-btn {
+  width: 100%;
+  min-height: 44px;
+  background: #1f1e1b;
+  color: #f5f0e5;
+  font-size: 0.88rem;
+}
+
+.finale-card-btn:hover {
+  background: var(--terracotta);
+}
+
+/* ========================================================
+   FLOATING CROSS-SEAM ACTORS (Dough Ball & Layered Pizza)
+   ======================================================== */
+.dough-floor-shadow {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  top: 0;
+  width: min(310px, 34vw);
+  height: 36px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(64, 42, 26, 0.46) 0%, rgba(64, 42, 26, 0.14) 55%, transparent 74%);
+  filter: blur(5px);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.dough-actor {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  top: 0;
+  width: min(390px, 33vw);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.dough-ball-img {
+  width: 100%;
+  display: block;
+  filter: drop-shadow(0 24px 26px rgba(62, 38, 22, 0.22));
+  will-change: transform;
+}
+
+.pizza-actor {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  top: 0;
+  width: min(440px, 50vh, 72vw);
+  aspect-ratio: 1;
+  pointer-events: none;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+}
+
+.pizza-base-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 28px 34px rgba(62, 16, 8, 0.42));
+}
+
+.pizza-sauce-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(90, 14, 6, 0.35));
+}
+
+.mozz-piece {
+  position: absolute;
+  height: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 5px 7px rgba(72, 20, 10, 0.32));
+  will-change: transform, opacity;
+}
+
+.basil-piece {
+  position: absolute;
+  height: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 8px rgba(40, 16, 8, 0.38));
+  will-change: transform, opacity;
+}
+
+/* ========================================================
+   MOBILE & TABLET
+   ======================================================== */
+@media (max-width: 899px) {
+  .hero-inner {
+    grid-template-columns: 1fr;
+    align-content: end;
+    height: 100%;
+    padding-bottom: 4.5rem;
+  }
+
+  .story-header {
+    grid-template-columns: 1fr;
+  }
+
+  .story-loop-wrap {
+    display: none;
+  }
+
+  .callouts-svg {
+    display: none;
+  }
+
+  .callouts-col {
+    position: static;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.5rem;
+    width: 100%;
+  }
+
+  .callouts-stage {
+    flex-direction: column;
+    justify-content: space-between;
+    padding-block: 0.5rem;
+  }
+
+  .callout-label {
+    position: static;
+    width: auto;
+    transform: none;
+    text-align: center !important;
+  }
+
+  .callout-label span {
+    display: none;
+  }
+
+  .dough-actor {
+    width: min(250px, 60vw);
+  }
+
+  .pizza-actor {
+    width: min(300px, 68vw);
+  }
+
+  .oven-hearth {
+    margin-top: -78px;
+  }
+
+  .finale-pizza {
+    width: min(300px, 76vw);
+    margin-bottom: -3.2rem;
+  }
+
+  .finale-card {
+    padding-top: 3.8rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .film,
+  .film-stage {
+    height: auto;
+    overflow: visible;
+  }
+
+  .dough-actor,
+  .dough-floor-shadow,
+  .pizza-actor {
+    display: none;
+  }
+
+  .band-hero,
+  .band-story,
+  .band-oven,
+  .band-finale {
+    height: auto;
+    min-height: 75svh;
+  }
+
+  .oven-hearth {
+    margin-top: 2rem;
+  }
+}

@@ -1,0 +1,76 @@
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4100').replace(/\/$/, '');
+const TOKEN_KEY = 'gv_admin_token';
+
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY) || '';
+}
+
+export function setToken(token) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request(path, options = {}) {
+  const token = getToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    setToken('');
+    throw new Error(body.error || 'Session expired. Please sign in again.');
+  }
+  if (!res.ok) {
+    throw new Error(body.error || `Request failed (${res.status})`);
+  }
+  return body;
+}
+
+export const adminApi = {
+  login: (email, password) =>
+    request('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  me: () => request('/api/admin/me'),
+  stats: () => request('/api/admin/stats'),
+  bookings: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v) q.set(k, v);
+    });
+    const qs = q.toString();
+    return request(`/api/admin/bookings${qs ? `?${qs}` : ''}`);
+  },
+  updateBooking: (id, data) =>
+    request(`/api/admin/bookings/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  spaces: () => request('/api/admin/spaces'),
+  blockedSlots: () => request('/api/admin/blocked-slots'),
+  createBlockedSlot: (data) =>
+    request('/api/admin/blocked-slots', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteBlockedSlot: (id) =>
+    request(`/api/admin/blocked-slots/${id}`, { method: 'DELETE' }),
+  offers: () => request('/api/admin/offers'),
+  createOffer: (data) =>
+    request('/api/admin/offers', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateOffer: (id, data) =>
+    request(`/api/admin/offers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  redeemOffer: (id) =>
+    request(`/api/admin/offers/${id}/redeem`, { method: 'POST' }),
+};

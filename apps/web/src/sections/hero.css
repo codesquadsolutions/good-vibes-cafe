@@ -1,0 +1,159 @@
+.hero {
+  position: relative;
+  min-height: 100svh;
+  padding: calc(var(--header-h) + 2.5rem) var(--gutter) 5.5rem;
+  display: flex;
+  align-items: center;
+  background:
+    radial-gradient(ellipse at 78% 42%, rgba(255, 252, 246, 0.9), transparent 46%),
+    var(--ivory);
+}
+
+.hero-layout {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(280px, 0.95fr);
+  gap: clamp(1.5rem, 4vw, 4rem);
+  align-items: center;
+}
+
+.hero-copy {
+  max-width: 640px;
+  position: relative;
+  z-index: 1;
+}
+
+.hero-title {
+  margin: 0.85rem 0 1.25rem;
+  font-size: var(--fs-display);
+  font-weight: 560;
+  color: var(--ink);
+}
+
+.hero-lead {
+  max-width: 34rem;
+  margin-bottom: 1.75rem;
+  font-size: var(--fs-lead);
+  color: var(--ink-muted);
+}
+
+.hero-visual {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 420px;
+}
+
+.hero-visual img {
+  width: min(460px, 100%);
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 28px 30px rgba(90, 62, 40, 0.18));
+}
+
+.hero-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  width: 46%;
+  height: 22px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(70, 48, 32, 0.35), transparent 70%);
+  filter: blur(2px);
+}
+
+.badge {
+  position: absolute;
+  z-index: 2;
+  top: 8%;
+  right: 6%;
+  width: 118px;
+  height: 118px;
+  color: var(--terracotta);
+  animation: spin 26s linear infinite;
+}
+
+.badge svg {
+  width: 100%;
+  height: 100%;
+}
+
+.badge text {
+  font-size: 11px;
+  letter-spacing: 2.4px;
+  text-transform: uppercase;
+  fill: currentColor;
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.badge circle {
+  fill: currentColor;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.scroll-cue {
+  position: absolute;
+  left: 50%;
+  bottom: 1.5rem;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.scroll-line {
+  width: 1px;
+  height: 42px;
+  overflow: hidden;
+  background: rgba(42, 28, 19, 0.15);
+}
+
+.scroll-line span {
+  display: block;
+  width: 100%;
+  height: 40%;
+  background: var(--terracotta);
+}
+
+@media (max-width: 900px) {
+  .hero-layout {
+    grid-template-columns: 1fr;
+    padding-top: 1rem;
+  }
+
+  .hero-visual {
+    min-height: 280px;
+    order: -1;
+  }
+
+  .hero-visual img {
+    width: min(320px, 78vw);
+  }
+
+  .badge {
+    width: 92px;
+    height: 92px;
+    right: 4%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge {
+    animation: none;
+  }
+}

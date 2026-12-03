@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Good Vibes Cafe - Table QR codes</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@400;600;700&family=Pacifico&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #0a1220; color: #f4f1ea; }
+    header { max-width: 900px; margin: 0 auto; padding: 28px 20px 8px; }
+    h1 { font-family: Fraunces, Georgia, serif; margin: 0 0 6px; }
+    p { color: #8f9db8; margin: 4px 0; line-height: 1.5; }
+    .bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
+    input { flex: 1; min-width: 260px; height: 44px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: #14213b; color: inherit; padding: 0 14px; font: inherit; }
+    button { height: 44px; padding: 0 20px; border-radius: 12px; border: 0; background: #ff5a14; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+    .grid { max-width: 900px; margin: 0 auto; padding: 14px 20px 40px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+    .card { background: #fff; color: #101a2d; border-radius: 20px; padding: 18px 16px 16px; text-align: center; break-inside: avoid; }
+    .card .brand { font-family: Pacifico, cursive; color: #ff5a14; font-size: 22px; }
+    .card .qr { margin: 10px auto 6px; width: 160px; height: 160px; }
+    .card .qr svg, .card .qr img { width: 100%; height: 100%; display: block; }
+    .card .t { font-family: Fraunces, Georgia, serif; font-size: 26px; font-weight: 600; }
+    .card .t em { color: #f6a42b; }
+    .card small { color: #5b6a85; display: block; margin-top: 2px; font-size: 12px; }
+    @media print {
+      body { background: #fff; }
+      header { display: none; }
+      .grid { padding: 0; gap: 12px; grid-template-columns: repeat(3, 1fr); max-width: none; }
+      .card { border: 1px solid #ddd; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Table QR codes</h1>
+    <p>Each QR opens the menu with that table already selected. Print this page and put one on every table.</p>
+    <p>Set the address where the app is hosted (the QR codes point to it), then print.</p>
+    <div class="bar">
+      <input id="base" aria-label="App address">
+      <button id="print">Print</button>
+    </div>
+  </header>
+  <div class="grid" id="grid"></div>
+
+  <script src="js/menu-data.js"></script>
+  <script src="js/qrcode.js"></script>
+  <script>
+    const base = document.getElementById('base');
+    const grid = document.getElementById('grid');
+    // default: the index.html that sits next to this page
+    base.value = new URL('index.html', location.href).href;
+
+    function draw() {
+      grid.innerHTML = '';
+      for (let t = 1; t <= CAFE.tables; t++) {
+        let url;
+        try { const u = new URL(base.value); u.searchParams.set('table', t); url = u.href; } catch (e) { url = base.value + '?table=' + t; }
+        const qr = qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = '<div class="brand">' + CAFE.name + '</div><div class="qr">' + qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }) + '</div>' +
+          '<div class="t">Table <em>' + t + '</em></div><small>Scan to order from your seat</small>';
+        grid.appendChild(card);
+      }
+    }
+    base.addEventListener('input', draw);
+    document.getElementById('print').addEventListener('click', () => window.print());
+    draw();
+  </script>
+</body>
+</html>

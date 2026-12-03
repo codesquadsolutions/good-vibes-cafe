@@ -1,0 +1,732 @@
+/* ------------------------------------------------------------------
+   Good Vibes Cafe - QR table ordering app
+   Pages (hash routes):  #/menu  #/build[/preset]  #/cart  #/order/:no  #/account
+------------------------------------------------------------------- */
+(function () {
+  'use strict';
+
+  const C = window.CAFE, P = window.PIZZA, MENU = window.MENU, CATS = window.CATEGORIES, ADDON = window.SIZE_ADDON;
+  const root = document.getElementById('app');
+  const KEY = 'gvc.v1';
+
+  /* ---------------- state ---------------- */
+  const defaults = { cart: [], orders: [], table: null, mode: null, name: '', phone: '', address: '', counter: 356 };
+  let S = Object.assign({}, defaults);
+  try { S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* ignore */ }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
+
+  // table from the QR code:  index.html?table=5
+  (function readTable() {
+    const t = parseInt(new URLSearchParams(location.search).get('table'), 10);
+    if (t >= 1 && t <= 99) { S.table = t; save(); }
+  })();
+
+  /* ---------------- helpers ---------------- */
+  const money = n => C.currency + Math.round(n).toLocaleString('en-IN');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const $ = (sel, el) => (el || document).querySelector(sel);
+  const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
+  const cartCount = () => S.cart.reduce((n, l) => n + l.qty, 0);
+  const cartTotal = () => S.cart.reduce((n, l) => n + l.qty * l.price, 0);
+  const toppingById = id => P.toppings.find(t => t.id === id);
+  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+
+  const I = {
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+    bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 016 0v2"/></svg>',
+    reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 12h14"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 17V11a6 6 0 1112 0v6l1.5 2h-15L6 17z"/><path d="M10 21a2 2 0 004 0"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+    arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8M5 3v5a2 2 0 004 0V3M7 11v10M17 21V3c-2.5 1-4 4-4 8h4"/></svg>',
+    order: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9 8h6M9 12h6"/></svg>',
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>'
+  };
+
+  /* ---------------- pizza maths ---------------- */
+  function pizzaPrice(size, t) {
+    const z = P.sizes[size];
+    return z.base + Object.keys(t).reduce((n, id) => n + (t[id] || 0) * Math.round(toppingById(id).price * z.factor), 0);
+  }
+  function toppingPrice(size, id) { return Math.round(toppingById(id).price * P.sizes[size].factor); }
+  function pizzaDesc(t) {
+    const parts = P.toppings.filter(x => t[x.id]).map(x => {
+      const n = x.name.toLowerCase();
+      return t[x.id] > 1 ? `${n} \u00D7${t[x.id]}` : n;
+    });
+    if (!parts.length) return 'Plain';
+    parts[0] = parts[0][0].toUpperCase() + parts[0].slice(1);
+    return parts.join(', ');
+  }
+  function presetFor(t) {
+    const k = JSON.stringify(Object.keys(t).sort().map(i => [i, t[i]]));
+    return P.presets.find(p => JSON.stringify(Object.keys(p.toppings).sort().map(i => [i, p.toppings[i]])) === k);
+  }
+
+  /* ---------------- cart ---------------- */
+  function addLine(line) {
+    const ex = S.cart.find(l => l.key === line.key);
+    if (ex) ex.qty += line.qty; else S.cart.push(line);
+    save();
+    $$('.badge[data-cart]').forEach(b => { b.textContent = cartCount(); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); });
+  }
+
+  /* ---------------- orders ---------------- */
+  function statusOf(o) {
+    if (o.cancelledAt) return 'cancelled';
+    const t = (Date.now() - o.createdAt) / 1000;
+    if (t >= C.readyAfter) return 'ready';
+    if (t >= C.prepAfter) return 'preparing';
+    return 'sent';
+  }
+  const STATUS_LABEL = { sent: 'Sent', preparing: 'Preparing', ready: 'Ready', cancelled: 'Cancelled' };
+  const clock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  function ago(ts) {
+    const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (s < 10) return 'just now';
+    if (s < 60) return s + 's ago';
+    const m = Math.floor(s / 60);
+    return m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ago';
+  }
+  const findOrder = no => S.orders.find(o => String(o.no) === String(no));
+
+  /* ---------------- ui plumbing ---------------- */
+  let cleanup = null, tick = null;
+
+  function mount(html, dockHtml, opts) {
+    opts = opts || {};
+    if (cleanup) { cleanup(); cleanup = null; }
+    tick = null;
+    closeOverlay();
+    // every page gets its own wrapper so listeners never leak between pages
+    root.innerHTML = `<div class="page" style="display:contents"><div class="screen" id="screen">${html}</div>${dockHtml || ''}${opts.nav ? navHtml(opts.nav) : ''}</div>`;
+    return $('#screen');
+  }
+  const pageEl = () => $('.page', root);
+
+  function navHtml(active) {
+    const n = cartCount();
+    const a = (id, href, icon, label, badge) => `<a href="${href}" class="${active === id ? 'on' : ''}">${icon}<span>${label}</span>${badge ? `<b class="badge" data-cart>${badge}</b>` : ''}</a>`;
+    return `<nav class="nav">${a('menu', '#/menu', I.menu, 'Menu')}${a('order', '#/cart', I.order, 'Order', n)}${a('account', '#/account', I.user, 'Account')}</nav>`;
+  }
+
+  function go(path, replace) {
+    if (replace) location.replace('#' + path); else location.hash = path;
+  }
+
+  let toastTimer;
+  function toast(msg, opts) {
+    opts = opts || {};
+    $$('.toast').forEach(t => t.remove());
+    const t = document.createElement('div');
+    t.className = 'toast' + (opts.href ? ' link' : '');
+    t.innerHTML = msg;
+    if (opts.href) t.addEventListener('click', () => { go(opts.href); t.remove(); });
+    root.appendChild(t);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.remove(), opts.ms || 2200);
+  }
+
+  function openSheet(html, onMount) {
+    closeOverlay();
+    const o = document.createElement('div');
+    o.className = 'overlay';
+    o.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
+    o.addEventListener('click', e => { if (e.target === o) closeOverlay(); });
+    root.appendChild(o);
+    if (onMount) onMount(o);
+    return o;
+  }
+  function closeOverlay() { $$('.overlay').forEach(o => o.remove()); }
+
+  function topbar(left, mid, right) {
+    return `<div class="topbar">${left || ''}<span class="grow"></span>${mid || ''}<span class="grow"></span>${right || ''}</div>`;
+  }
+  const backBtn = `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>`;
+  const bagBtn = () => `<button class="icon-btn" data-act="cart" aria-label="Your order">${I.bag}${cartCount() ? `<b class="badge" data-cart>${cartCount()}</b>` : ''}</button>`;
+  const brand = `<span class="brand">${esc(C.name)}</span>`;
+
+  /* ---------------- table picker ---------------- */
+  function tableSheet(done) {
+    let html = `<h3>Which table?</h3><p>It's on the little card on your table. We'll bring your order there.</p><div class="tables">`;
+    for (let i = 1; i <= C.tables; i++) html += `<button class="${S.table === i ? 'on' : ''}" data-t="${i}">${i}</button>`;
+    html += '</div>';
+    openSheet(html, o => {
+      o.addEventListener('click', e => {
+        const b = e.target.closest('[data-t]');
+        if (!b) return;
+        S.table = +b.dataset.t; save(); closeOverlay();
+        if (done) done(); else route();
+      });
+    });
+  }
+
+  /* =================================================================
+     MENU
+  ================================================================= */
+  function pageMenu() {
+    const tableChip = `<button class="table-chip" data-act="table"><i></i>${S.table ? 'Table ' + S.table : 'Choose table'}</button>`;
+    const cats = CATS.map((c, i) => `<button class="chip${i === 0 ? ' on' : ''}" data-cat="${c.id}">${c.name}</button>`).join('');
+    const el = mount(
+      `${topbar(`<span class="brand">${esc(C.name)}<small>${esc(C.tagline)}</small></span>`, '', tableChip + bagBtn())}
+       <div class="menu-hero"><h1 class="title">What are you <em>craving?</em></h1></div>
+       <label class="search">${I.search}<input id="q" type="search" placeholder="Search coffee, pizza, brownie\u2026" autocomplete="off"></label>
+       <div class="chips" id="chips">${cats}</div>
+       <div id="list"></div>
+       <div style="height:${cartCount() ? 170 : 100}px"></div>`,
+      cartCount() ? `<div class="dock with-nav">${cartBar()}</div>` : '',
+      { nav: 'menu' }
+    );
+
+    const list = $('#list', el);
+    function renderList(q) {
+      q = (q || '').trim().toLowerCase();
+      let html = '';
+      CATS.forEach(c => {
+        let items = '';
+        if (c.id === 'pizza') {
+          const showBuild = !q || 'build your own custom pizza'.includes(q);
+          const pres = P.presets.filter(p => !q || (p.name + ' ' + p.desc + ' pizza').toLowerCase().includes(q));
+          if (showBuild) {
+            items += `<button class="build-card" data-build="">
+              <div class="pz">${Pizza.svg({ mozzarella: 1, pepperoni: 1, olives: 1, basil: 1, tomato: 1 }, { baked: true })}</div>
+              <div><h3>Build your <span class="accent" style="font-style:italic">pizza</span></h3><p>Pick your size, tap on toppings, watch it bake.</p>
+              <span class="go">Start building ${I.arrow}</span></div></button><div style="height:10px"></div>`;
+          }
+          pres.forEach(p => {
+            const price = pizzaPrice(p.size, p.toppings);
+            items += itemHtml({ id: 'pz-' + p.id, name: p.name + ' pizza', desc: p.desc + ' \u00B7 Medium', emoji: p.emoji, price, veg: true, preset: p.id });
+          });
+        } else {
+          MENU.filter(m => m.cat === c.id && (!q || (m.name + ' ' + m.desc).toLowerCase().includes(q))).forEach(m => { items += itemHtml(m); });
+        }
+        if (items) html += `<div class="section" data-sec="${c.id}"><h2 id="sec-${c.id}">${c.name}</h2>${items}</div>`;
+      });
+      list.innerHTML = html || `<div class="empty"><div class="big">\uD83E\uDD14</div>Nothing matches "${esc(q)}".<br>Try another word.</div>`;
+    }
+    renderList('');
+
+    $('#q', el).addEventListener('input', e => renderList(e.target.value));
+
+    el.parentNode.addEventListener('click', e => {
+      const chip = e.target.closest('[data-cat]');
+      if (chip) {
+        $('#q', el).value = ''; renderList('');
+        const h = $('#sec-' + chip.dataset.cat, el);
+        if (h) el.scrollTo({ top: h.offsetTop - 112, behavior: 'smooth' });
+        return;
+      }
+      const act = e.target.closest('[data-act]');
+      if (act) return handleAct(act.dataset.act);
+      if (e.target.closest('[data-build]')) return go('/build');
+      const quick = e.target.closest('[data-quick]');
+      if (quick) { e.stopPropagation(); return quickAdd(quick.dataset.quick); }
+      const it = e.target.closest('[data-item]');
+      if (it) {
+        const id = it.dataset.item;
+        if (id.startsWith('pz-')) return go('/build/' + id.slice(3));
+        itemSheet(id);
+      }
+    });
+
+    // scroll spy for chips
+    const chipsEl = $('#chips', el);
+    const spy = () => {
+      let cur = CATS[0].id;
+      CATS.forEach(c => { const h = $('#sec-' + c.id, el); if (h && h.offsetTop - 130 <= el.scrollTop) cur = c.id; });
+      $$('.chip', chipsEl).forEach(ch => ch.classList.toggle('on', ch.dataset.cat === cur));
+    };
+    el.addEventListener('scroll', spy, { passive: true });
+  }
+
+  function itemHtml(m) {
+    const sized = m.sizes;
+    return `<div class="item" data-item="${m.id}">
+      <div class="em">${m.emoji}</div>
+      <div class="info"><div class="name">${m.veg ? '<span class="veg"></span>' : ''}${esc(m.name)}${m.popular ? '<span class="tag">Popular</span>' : ''}</div>
+        <div class="desc">${esc(m.desc)}</div><div class="price">${sized ? 'from ' : ''}${money(m.price)}</div></div>
+      <button class="add-btn" ${m.preset || sized ? '' : `data-quick="${m.id}"`} aria-label="Add ${esc(m.name)}">${I.plus}</button></div>`;
+  }
+
+  function cartBar() {
+    return `<button class="cta live" data-act="cart"><span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartTotal())}</span></button>`;
+  }
+
+  function quickAdd(id) {
+    const m = MENU.find(x => x.id === id);
+    addLine({ key: id, kind: 'item', itemId: id, name: m.name, desc: '', emoji: m.emoji, price: m.price, qty: 1 });
+    toast(`${m.emoji} ${esc(m.name)} added`);
+    refreshMenuDock();
+  }
+  function refreshMenuDock() {
+    const dock = $('.dock');
+    if (cartCount()) {
+      if (dock) dock.innerHTML = cartBar();
+      else { const d = document.createElement('div'); d.className = 'dock with-nav'; d.innerHTML = cartBar(); pageEl().appendChild(d); }
+    }
+    $$('.nav .badge').forEach(b => b.remove());
+    const orderLink = $('.nav a[href="#/cart"]');
+    if (orderLink && cartCount()) orderLink.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`);
+    const top = $('.topbar [data-act="cart"]');
+    if (top) { $('.badge', top) ? $('.badge', top).textContent = cartCount() : top.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`); }
+  }
+
+  function itemSheet(id) {
+    const m = MENU.find(x => x.id === id);
+    if (!m) return;
+    let size = 'M', qty = 1;
+    const unit = () => m.price + (m.sizes ? ADDON[size] : 0);
+    const html = () => `<div class="big-em">${m.emoji}</div>
+      <h3>${esc(m.name)}</h3><p>${esc(m.desc)}</p>
+      ${m.sizes ? `<div class="row"><b>Size</b><div class="size-toggle" id="sz">${['S', 'M', 'L'].map(s => `<button data-s="${s}" class="${s === size ? 'on' : ''}">${s}</button>`).join('')}</div></div>` : ''}
+      <div class="row"><b>Quantity</b><div class="stepper"><button data-q="-1">${I.minus}</button><span>${qty}</span><button data-q="1">${I.plus}</button></div></div>
+      <div style="height:18px"></div>
+      <button class="cta live" id="addit"><span>Add to order</span><span class="r">${money(unit() * qty)}</span></button>`;
+    const o = openSheet(html());
+    const sheet = $('.sheet', o);
+    sheet.addEventListener('click', e => {
+      const s = e.target.closest('[data-s]'), q = e.target.closest('[data-q]');
+      if (s) size = s.dataset.s;
+      else if (q) qty = Math.max(1, Math.min(20, qty + +q.dataset.q));
+      else if (e.target.closest('#addit')) {
+        addLine({ key: id + '|' + (m.sizes ? size : ''), kind: 'item', itemId: id, name: m.name, desc: m.sizes ? { S: 'Small', M: 'Medium', L: 'Large' }[size] : '', emoji: m.emoji, price: unit(), qty });
+        closeOverlay(); toast(`${m.emoji} ${esc(m.name)} added`); refreshMenuDock();
+        return;
+      } else return;
+      sheet.innerHTML = `<div class="grab"></div>${html()}`;
+    });
+  }
+
+  /* =================================================================
+     PIZZA BUILDER
+  ================================================================= */
+  function toppingIcon(id) {
+    return Pizza.icon(id);
+  }
+
+  function pageBuild(presetId) {
+    const preset = P.presets.find(p => p.id === presetId);
+    const B = { size: preset ? preset.size : 'M', t: preset ? Object.assign({}, preset.toppings) : {}, phase: 'edit', delta: 0, prev: {}, msg: '' };
+    let timers = [];
+    const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); };
+
+    const flames = Array.from({ length: 26 }, (_, i) => `<div class="fw" style="transform:rotate(${(i * 360 / 26).toFixed(1)}deg)"><i class="fl" style="height:${16 + ((i * 7) % 5) * 2.4}%;animation-delay:${(i * 0.07).toFixed(2)}s;animation-duration:${(0.3 + (i % 4) * 0.08).toFixed(2)}s"></i></div>`).join('');
+    const embers = Array.from({ length: 16 }, (_, i) => `<i class="ember" style="left:${20 + (i * 37) % 60}%;bottom:${30 + (i * 13) % 30}%;animation-delay:${(i * 0.17).toFixed(2)}s;--dx:${((i % 5) - 2) * 16}px"></i>`).join('');
+
+    const el = mount(
+      `<div class="builder">
+        ${topbar(backBtn, brand, `<button class="icon-btn" data-act="reset" aria-label="Start over">${I.reset}</button>${bagBtn()}`)}
+        <div class="head"><h1 class="title">Build your <em>pizza</em></h1>
+          <div class="size-toggle" id="sz">${['S', 'M', 'L'].map(s => `<button data-s="${s}">${s}</button>`).join('')}</div></div>
+        <div class="stage" id="stage">
+          <div class="fire"><div class="glow"></div><div class="flames">${flames}</div>${embers}</div>
+          <div class="plate"></div><div class="pizza-wrap" id="pz"></div>
+        </div>
+        <div class="hint" id="hint"></div>
+        <div class="toppings" id="tops">${P.toppings.map(t => `
+          <div class="topping" data-id="${t.id}">
+            <button class="minus" data-minus aria-label="Remove ${t.name}">${I.minus}</button>
+            <button class="ic" aria-label="Add ${t.name}">${toppingIcon(t.id)}<span class="cnt" hidden></span></button>
+            <span class="nm">${t.name}</span></div>`).join('')}</div>
+      </div>`,
+      `<div class="dock"><button class="cta" id="cta"></button></div>`
+    );
+
+    const stage = $('#stage', el), pz = $('#pz', el), hint = $('#hint', el), tops = $('#tops', el), cta = $('#cta');
+    const sz = $('#sz', el);
+
+    function refreshPizza() {
+      pz.innerHTML = Pizza.svg(B.t, { prev: B.prev, baked: B.phase === 'done' || B.phase === 'added' });
+      pz.style.transform = `scale(${P.sizes[B.size].scale})`;
+      B.prev = Object.assign({}, B.t);
+    }
+    function refreshToppings() {
+      const locked = B.phase !== 'edit';
+      tops.classList.toggle('locked', locked);
+      sz.classList.toggle('lock', locked);
+      $$('button', sz).forEach(b => b.classList.toggle('on', b.dataset.s === B.size));
+      $$('.topping', tops).forEach(n => {
+        const id = n.dataset.id, c = B.t[id] || 0, cnt = $('.cnt', n);
+        n.classList.toggle('on', c > 0);
+        n.classList.toggle('max', c >= P.maxPerTopping);
+        cnt.hidden = !c;
+        cnt.innerHTML = c > 1 ? '\u00D7' + c : I.check;
+      });
+    }
+    function refreshHint() {
+      if (B.phase === 'baking') hint.innerHTML = '<span class="fire-t">Wood fire, 90 seconds</span>';
+      else if (B.phase === 'added' || B.phase === 'done') hint.innerHTML = 'Made by fire <b data-act="another">Make another</b>';
+      else hint.textContent = B.msg || (sum(B.t) ? 'Tap again for extra \u00B7 tap \u2212 to remove' : 'Tap a topping to add it');
+    }
+    function refreshCta() {
+      const price = pizzaPrice(B.size, B.t), n = sum(B.t);
+      cta.className = 'cta';
+      if (B.phase === 'edit') {
+        const delta = B.delta ? `<span class="delta">${B.delta > 0 ? '+' : '\u2212'}${money(Math.abs(B.delta))}</span>` : '';
+        cta.classList.toggle('live', n > 0);
+        cta.dataset.mode = 'add';
+        cta.innerHTML = `<span>Add to order</span><span class="r">${delta}<span>${money(price)}</span></span>`;
+      } else if (B.phase === 'baking') {
+        cta.classList.add('live', 'busy');
+        cta.innerHTML = `<span>Baking\u2026</span><span class="r">${money(price)}</span>`;
+      } else if (B.phase === 'added') {
+        cta.classList.add('go');
+        cta.dataset.mode = 'view';
+        cta.innerHTML = `${I.check}<span>Added to your order</span><span class="r">${money(cartTotal())}</span>`;
+        cta.style.justifyContent = 'space-between';
+      } else {
+        cta.classList.add('live');
+        cta.dataset.mode = 'view';
+        cta.style.justifyContent = '';
+        cta.innerHTML = `<span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartTotal())}</span>`;
+      }
+    }
+    function refreshAll() { refreshPizza(); refreshToppings(); refreshHint(); refreshCta(); }
+
+    function change(id, d) {
+      const c = (B.t[id] || 0) + d;
+      if (c > P.maxPerTopping) { B.msg = `Max ${P.maxPerTopping} of each topping`; refreshHint(); return; }
+      if (c < 0) return;
+      B.msg = (d > 0 && c > 1) ? `Extra ${toppingById(id).name.toLowerCase()}` : '';
+      if (c === 0) delete B.t[id]; else B.t[id] = c;
+      B.delta = d * toppingPrice(B.size, id);
+      refreshAll();
+    }
+
+    function bake() {
+      if (!sum(B.t)) { toast('Pick at least one topping first'); return; }
+      B.phase = 'baking'; B.delta = 0;
+      stage.classList.add('baking');
+      refreshToppings(); refreshHint(); refreshCta();
+      const svg = $('.pizza-svg', pz);
+      requestAnimationFrame(() => requestAnimationFrame(() => svg && svg.classList.add('baked')));
+      if (navigator.vibrate) navigator.vibrate(30);
+      later(() => {
+        const pre = presetFor(B.t);
+        const label = P.sizes[B.size].label;
+        addLine({
+          key: 'pizza|' + B.size + '|' + JSON.stringify(Object.keys(B.t).sort().map(i => [i, B.t[i]])),
+          kind: 'pizza', name: pre ? `${label} ${pre.name}` : `${label} pizza`, size: B.size, toppings: Object.assign({}, B.t),
+          desc: pizzaDesc(B.t), price: pizzaPrice(B.size, B.t), qty: 1
+        });
+        stage.classList.remove('baking');
+        B.phase = 'added';
+        const bagB = $('.topbar [data-act="cart"]');
+        if (bagB && !$('.badge', bagB)) bagB.insertAdjacentHTML('beforeend', `<b class="badge pop" data-cart>${cartCount()}</b>`);
+        refreshHint(); refreshCta();
+        later(() => { B.phase = 'done'; refreshCta(); }, 1600);
+      }, 3200);
+    }
+
+    function another() {
+      B.t = {}; B.prev = {}; B.phase = 'edit'; B.delta = 0; B.msg = '';
+      cta.style.justifyContent = '';
+      refreshAll();
+    }
+
+    refreshAll();
+    $$('.pi.drop', pz).forEach(p => p.classList.remove('drop')); // no drop animation on first paint
+
+    el.parentNode.addEventListener('click', e => {
+      const act = e.target.closest('[data-act]');
+      if (act) {
+        if (act.dataset.act === 'reset') { if (B.phase === 'baking') return; return another(); }
+        if (act.dataset.act === 'another') return another();
+        return handleAct(act.dataset.act);
+      }
+      const s = e.target.closest('[data-s]');
+      if (s && sz.contains(s) && B.phase === 'edit') {
+        B.size = s.dataset.s; B.delta = 0; refreshAll(); return;
+      }
+      const minus = e.target.closest('[data-minus]');
+      if (minus && B.phase === 'edit') return change(minus.closest('.topping').dataset.id, -1);
+      const top = e.target.closest('.topping');
+      if (top && B.phase === 'edit') return change(top.dataset.id, 1);
+      if (e.target.closest('#cta')) {
+        if (B.phase === 'edit') bake();
+        else if (B.phase === 'added' || B.phase === 'done') go('/cart');
+      }
+    });
+
+    cleanup = () => timers.forEach(clearTimeout);
+  }
+
+  /* =================================================================
+     CART / CHECKOUT
+  ================================================================= */
+  function pageCart() {
+    if (!S.mode) S.mode = S.table ? 'dine' : 'pickup';
+    const el = mount(
+      `${topbar(backBtn, '', '')}
+       <div id="cartbody"></div>`,
+      '', {}
+    );
+    const body = $('#cartbody', el);
+    let dock;
+
+    function draw() {
+      if (!S.cart.length) {
+        body.innerHTML = `<div class="page-pad"><h1 class="title">Your <em>order</em></h1><div class="empty"><div class="big">\uD83E\uDDFA</div>Nothing here yet.<br>Add something tasty from the menu.</div>
+          <button class="cta live" style="justify-content:center;margin-top:8px" data-act="menu">Browse the menu</button>
+          ${S.orders.length ? '<button class="link-btn" data-act="account">See my previous orders</button>' : ''}</div>`;
+        if (dock) dock.remove(); dock = null;
+        return;
+      }
+      const lines = S.cart.map((l, i) => `
+        <div class="line">
+          <div class="thumb${l.kind === 'pizza' ? '' : ' sq'}">${l.kind === 'pizza' ? Pizza.svg(l.toppings, { baked: true }) : l.emoji}</div>
+          <div class="info"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}<div class="pr">${money(l.price * l.qty)}</div></div>
+          <div class="stepper"><button data-q="-1" data-i="${i}" aria-label="Less">${I.minus}</button><span>${l.qty}</span><button data-q="1" data-i="${i}" aria-label="More">${I.plus}</button></div>
+        </div>`).join('');
+      body.innerHTML = `<div class="page-pad">
+        <h1 class="title" style="margin-bottom:14px">Your <em>order</em></h1>
+        ${lines}
+        <div class="label">How would you like it?</div>
+        <div class="seg" id="mode">${[['pickup', 'Pick up'], ['dine', 'Dine in'], ['delivery', 'Delivery']].map(([k, v]) => `<button data-m="${k}" class="${S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <div class="label">Your details</div>
+        <div class="field"><label for="f-name">Name</label><input class="input" id="f-name" placeholder="Your name" autocomplete="name" value="${esc(S.name)}"></div>
+        <div class="field"><label for="f-phone">Phone</label><input class="input" id="f-phone" type="tel" inputmode="tel" placeholder="10-digit mobile number" autocomplete="tel" value="${esc(S.phone)}"></div>
+        ${S.mode === 'dine' ? `<div class="field"><label for="f-table">Table</label><select class="input" id="f-table"><option value="">Select your table</option>${Array.from({ length: C.tables }, (_, i) => `<option value="${i + 1}"${S.table === i + 1 ? ' selected' : ''}>Table ${i + 1}</option>`).join('')}</select></div>` : ''}
+        ${S.mode === 'delivery' ? `<div class="field"><label for="f-addr">Delivery address</label><input class="input" id="f-addr" placeholder="House no., street, landmark" autocomplete="street-address" value="${esc(S.address)}"></div>` : ''}
+        <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter or on delivery.</p>
+        <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartTotal())}</span></div><div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
+      </div>`;
+      if (!dock) { dock = document.createElement('div'); dock.className = 'dock'; pageEl().appendChild(dock); }
+      dock.innerHTML = `<button class="cta live" id="place"><span>Place order</span><span class="r">${money(cartTotal())}</span></button>`;
+    }
+    draw();
+
+    el.parentNode.addEventListener('click', e => {
+      const act = e.target.closest('[data-act]');
+      if (act) return handleAct(act.dataset.act);
+      const q = e.target.closest('[data-q]');
+      if (q) {
+        const l = S.cart[+q.dataset.i];
+        l.qty += +q.dataset.q;
+        if (l.qty <= 0) S.cart.splice(+q.dataset.i, 1);
+        if (l.qty > 20) l.qty = 20;
+        save(); keep(draw); return;
+      }
+      const m = e.target.closest('[data-m]');
+      if (m) { S.mode = m.dataset.m; save(); keep(draw); return; }
+      if (e.target.closest('#place')) place();
+    });
+    el.addEventListener('input', e => {
+      const id = e.target.id;
+      e.target.classList.remove('err');
+      if (id === 'f-name') S.name = e.target.value;
+      if (id === 'f-phone') S.phone = e.target.value;
+      if (id === 'f-addr') S.address = e.target.value;
+      save();
+    });
+    el.addEventListener('change', e => {
+      if (e.target.id === 'f-table') { S.table = e.target.value ? +e.target.value : null; save(); e.target.classList.remove('err'); }
+    });
+    function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
+
+    function place() {
+      const bad = [];
+      const name = S.name.trim();
+      let digits = S.phone.replace(/\D/g, '');
+      if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+      if (!name) bad.push('f-name');
+      if (digits.length !== 10) bad.push('f-phone');
+      if (S.mode === 'dine' && !S.table) bad.push('f-table');
+      if (S.mode === 'delivery' && !S.address.trim()) bad.push('f-addr');
+      if (bad.length) {
+        bad.forEach(id => { const f = $('#' + id, el); if (f) { f.classList.remove('err'); void f.offsetWidth; f.classList.add('err'); } });
+        const first = $('#' + bad[0], el); if (first) { first.scrollIntoView({ block: 'center', behavior: 'smooth' }); first.focus({ preventScroll: true }); }
+        toast(bad[0] === 'f-phone' ? 'Enter a valid 10-digit phone number' : 'Please fill in the highlighted details');
+        return;
+      }
+      S.counter += 1;
+      const order = {
+        no: S.counter, createdAt: Date.now(), items: S.cart.map(l => Object.assign({}, l)), total: cartTotal(),
+        mode: S.mode, name, phone: digits, table: S.mode === 'dine' ? S.table : null, address: S.mode === 'delivery' ? S.address.trim() : '',
+        notify: false, readyNotified: false
+      };
+      S.orders.unshift(order);
+      S.orders = S.orders.slice(0, 30);
+      S.cart = [];
+      save();
+      if (navigator.vibrate) navigator.vibrate(40);
+      go('/order/' + order.no, true);
+    }
+  }
+
+  /* =================================================================
+     ORDER TRACKER
+  ================================================================= */
+  function pageTrack(no) {
+    const o = findOrder(no);
+    if (!o) { go('/menu', true); return; }
+
+    const modeLine = o.mode === 'pickup' ? 'Show this number at the counter' : o.mode === 'dine' ? `Table ${o.table} \u00B7 we'll bring it over` : 'Delivery \u00B7 ' + esc(o.address);
+    const steps = ['sent', 'preparing', 'ready'];
+    const receipt = o.items.map(l => `
+      <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
+
+    const el = mount(
+      `<div class="track">
+        <button class="icon-btn close" data-act="menu" aria-label="Close">${I.close}</button>
+        <div class="order-no">No. ${o.no}</div>
+        <div class="order-sub">${modeLine}</div>
+        <h1 class="title" id="t-title"></h1>
+        <p class="lead" id="t-lead"></p>
+        <div class="when" id="t-when"></div>
+        <div id="t-banner"></div>
+        <div class="steps" id="t-steps">${steps.map(s => `<div class="s" data-s="${s}"><div class="bar"></div>${STATUS_LABEL[s]}</div>`).join('')}</div>
+        <button class="notify" id="t-notify"></button>
+        <div class="cancelbox" id="t-cancel"></div>
+        <div class="receipt">${receipt}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
+        <div class="meta"><span>${esc(o.name)}</span><span>+91 ${esc(o.phone)}</span><span>${{ pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' }[o.mode]}</span></div>
+      </div>`,
+      '', { nav: 'order' }
+    );
+
+    let lastStatus = null;
+    function update() {
+      const st = statusOf(o);
+      if (st !== lastStatus) {
+        lastStatus = st;
+        const titles = { sent: 'Order sent', preparing: 'Preparing', ready: 'Ready!', cancelled: 'Cancelled' };
+        const leads = {
+          sent: 'The kitchen will confirm it in a moment.',
+          preparing: 'The kitchen is on it. Hang tight.',
+          ready: o.mode === 'pickup' ? 'Your order is ready at the counter.' : o.mode === 'dine' ? `On its way to Table ${o.table}.` : 'Your order is out for delivery.',
+          cancelled: 'This order was cancelled.'
+        };
+        $('#t-title', el).textContent = titles[st];
+        $('#t-lead', el).textContent = leads[st];
+        const idx = steps.indexOf(st);
+        $$('.steps .s', el).forEach((n, i) => {
+          n.classList.toggle('done', st !== 'cancelled' && (i < idx || (st === 'ready' && i === idx)));
+          n.classList.toggle('now', st !== 'cancelled' && i === idx && st !== 'ready');
+        });
+        $('#t-banner', el).innerHTML = st === 'ready' ? `<div class="ready-banner show">\uD83C\uDF89<div>Your order is ready!<span>${o.mode === 'pickup' ? 'Show No. ' + o.no + ' at the counter.' : o.mode === 'dine' ? 'Enjoy your meal.' : 'Keep your phone nearby.'}</span></div></div>`
+          : st === 'cancelled' ? '<div class="cancelled-banner">This order was cancelled. You were not charged.</div>' : '';
+        const nb = $('#t-notify', el);
+        nb.style.display = (st === 'ready' || st === 'cancelled') ? 'none' : '';
+        nb.className = 'notify' + (o.notify ? ' on' : '');
+        nb.innerHTML = o.notify ? `${I.check}<span>We'll tell you when it's ready</span>` : `${I.bell}<span>Tell me when it's ready</span>`;
+        const cb = $('#t-cancel', el);
+        cb.style.display = (st === 'ready' || st === 'cancelled') ? 'none' : '';
+        cb.innerHTML = st === 'sent'
+          ? '<span>Free to cancel until the kitchen starts on it.</span><button class="pill-btn" data-act="cancel">Cancel order</button>'
+          : '<span>The kitchen has started on your order, so it can\'t be cancelled now.</span>';
+      }
+      $('#t-when', el).textContent = `Sent ${clock(o.createdAt)} \u00B7 ${ago(o.createdAt)}`;
+    }
+    update();
+    tick = update;
+
+    el.parentNode.addEventListener('click', e => {
+      const act = e.target.closest('[data-act]');
+      if (act) {
+        if (act.dataset.act === 'cancel') {
+          return openSheet(`<h3>Cancel order No. ${o.no}?</h3><p>It's free to cancel right now. The kitchen hasn't started on it yet.</p>
+            <div style="display:grid;gap:10px;margin-top:20px"><button class="cta live" data-yes>Yes, cancel it</button><button class="cta" style="justify-content:center;color:var(--text)" data-no>Keep my order</button></div>`, ov => {
+            ov.addEventListener('click', ev => {
+              if (ev.target.closest('[data-no]')) closeOverlay();
+              if (ev.target.closest('[data-yes]')) {
+                if (statusOf(o) === 'sent') { o.cancelledAt = Date.now(); save(); toast('Order cancelled'); } else toast('Too late, the kitchen has started');
+                closeOverlay(); lastStatus = null; update();
+              }
+            });
+          });
+        }
+        return handleAct(act.dataset.act);
+      }
+      if (e.target.closest('#t-notify')) {
+        o.notify = true; save(); lastStatus = null; update();
+        if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+        toast('Okay, we\'ll let you know \uD83D\uDD14');
+      }
+    });
+  }
+
+  /* =================================================================
+     ACCOUNT
+  ================================================================= */
+  function pageAccount() {
+    const orders = S.orders.map(o => {
+      const st = statusOf(o);
+      return `<button class="ord-card" data-order="${o.no}"><span class="no">${o.no}</span><span class="mid"><b>${o.items.reduce((n, l) => n + l.qty, 0)} items \u00B7 ${money(o.total)}</b><span>${clock(o.createdAt)} \u00B7 ${{ pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' }[o.mode]}</span></span><span class="status ${st}">${STATUS_LABEL[st]}</span></button>`;
+    }).join('');
+    const el = mount(
+      `${topbar(`<span class="brand">${esc(C.name)}</span>`, '', S.table ? `<span class="table-chip" style="margin-right:2px"><i></i>Table ${S.table}</span>` : '')}
+       <div class="page-pad" style="padding-bottom:110px">
+         <h1 class="title" style="margin:6px 0 4px">Your <em>account</em></h1>
+         <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Orders you place on this phone show up here.</p>
+         <div class="label">Recent orders</div>
+         ${orders || '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>'}
+         <button class="link-btn" data-act="clear">Clear my saved details and orders</button>
+       </div>`, '', { nav: 'account' }
+    );
+    el.parentNode.addEventListener('click', e => {
+      const o = e.target.closest('[data-order]');
+      if (o) return go('/order/' + o.dataset.order);
+      const act = e.target.closest('[data-act]');
+      if (act && act.dataset.act !== 'clear') return handleAct(act.dataset.act);
+      if (act && act.dataset.act === 'clear') {
+        openSheet(`<h3>Clear everything?</h3><p>This removes your saved name, phone, cart and order history from this phone.</p>
+          <div style="display:grid;gap:10px;margin-top:20px"><button class="cta live" data-yes>Clear</button><button class="cta" style="justify-content:center;color:var(--text)" data-no>Cancel</button></div>`, ov => {
+          ov.addEventListener('click', ev => {
+            if (ev.target.closest('[data-no]')) closeOverlay();
+            if (ev.target.closest('[data-yes]')) { const t = S.table; S = Object.assign({}, defaults, { table: t }); save(); closeOverlay(); route(); toast('Cleared'); }
+          });
+        });
+      }
+    });
+    tick = null;
+  }
+
+  /* ---------------- shared actions ---------------- */
+  function handleAct(a) {
+    if (a === 'back') return go('/menu');
+    if (a === 'cart') return go('/cart');
+    if (a === 'menu') return go('/menu');
+    if (a === 'account') return go('/account');
+    if (a === 'table') return tableSheet();
+  }
+  /* ---------------- ready notifications ---------------- */
+  function globalTick() {
+    S.orders.forEach(o => {
+      const st = statusOf(o);
+      if (st === 'ready' && !o.readyNotified) {
+        o.readyNotified = true; save();
+        const fresh = (Date.now() - o.createdAt) / 1000 < C.readyAfter + 90;
+        if (!fresh) return;
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        const onPage = location.hash === '#/order/' + o.no;
+        if (!onPage) toast(`\uD83C\uDF89 Order No. ${o.no} is ready! <u>View</u>`, { href: '/order/' + o.no, ms: 7000 });
+        if (o.notify && 'Notification' in window && Notification.permission === 'granted') {
+          try { new Notification(C.name + ' \u2013 order ready', { body: `Order No. ${o.no} is ready!` }); } catch (e) { /* ignore */ }
+        }
+      }
+    });
+    if (tick) tick();
+  }
+  setInterval(globalTick, 1000);
+
+  /* ---------------- router ---------------- */
+  function route() {
+    const h = (location.hash || '#/menu').replace(/^#/, '');
+    const seg = h.split('?')[0].split('/').filter(Boolean);
+    switch (seg[0]) {
+      case 'build': pageBuild(seg[1]); break;
+      case 'cart': pageCart(); break;
+      case 'order': pageTrack(seg[1]); break;
+      case 'account': pageAccount(); break;
+      default: pageMenu();
+    }
+  }
+
+  window.addEventListener('hashchange', route);
+  Pizza.ensureDefs();
+  route();
+})();

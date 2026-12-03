@@ -1,0 +1,16 @@
+# Hostinger VPS snippet — merge into /root/docker-compose.yml alongside malnads-api
+# Expected app path on VPS: /var/www/good-vibes-cafe/app
+# Expected env path on VPS: /var/www/good-vibes-cafe/app/.env
+services:
+  good-vibes-api:
+    build:
+      context: /var/www/good-vibes-cafe/app
+      dockerfile: apps/api/Dockerfile
+    container_name: good-vibes-api
+    restart: unless-stopped
+    env_file:
+      - /var/www/good-vibes-cafe/app/.env
+    ports:
+      - '4100:4100'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
