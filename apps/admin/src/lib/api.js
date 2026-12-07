@@ -46,6 +46,11 @@ export const adminApi = {
     const qs = q.toString();
     return request(`/api/admin/bookings${qs ? `?${qs}` : ''}`);
   },
+  createBooking: (data) =>
+    request('/api/admin/bookings', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   updateBooking: (id, data) =>
     request(`/api/admin/bookings/${id}`, {
       method: 'PATCH',
@@ -63,6 +68,7 @@ export const adminApi = {
       body: JSON.stringify(data),
     }),
   deleteSpace: (id) => request(`/api/admin/spaces/${id}`, { method: 'DELETE' }),
+  tables: () => request('/api/admin/tables'),
   createTable: (data) =>
     request('/api/admin/tables', {
       method: 'POST',

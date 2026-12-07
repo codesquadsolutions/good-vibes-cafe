@@ -56,8 +56,8 @@ model Space {
 
 model CafeTable {
   id        String    @id @default(uuid())
-  spaceId   String    @map("space_id")
-  space     Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  spaceId   String?   @map("space_id")
+  space     Space?    @relation(fields: [spaceId], references: [id], onDelete: SetNull)
   label     String
   seats     Int
   sortOrder Int       @default(0) @map("sort_order")
@@ -68,6 +68,7 @@ model CafeTable {
 
   @@unique([spaceId, label])
   @@index([spaceId, active])
+  @@index([active])
   @@map("cafe_tables")
 }
 

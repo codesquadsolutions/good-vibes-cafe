@@ -22,15 +22,46 @@ const updateBookingSchema = z.object({
   guestCount: z.coerce.number().int().min(1).max(80).optional(),
 });
 
+const createBookingSchema = z.object({
+  type: z.nativeEnum(BookingType).default(BookingType.TABLE),
+  status: z.nativeEnum(BookingStatus).optional().default(BookingStatus.CONFIRMED),
+  spaceId: z.string().uuid().nullable().optional(),
+  tableId: z.string().uuid().nullable().optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
+  timeSlot: z.string().min(4).max(16),
+  guestCount: z.coerce.number().int().min(1).max(80),
+  customerName: z.string().trim().min(2).max(80),
+  customerPhone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[^\d+]/g, ''))
+    .refine((v) => v.length >= 10 && v.length <= 15, 'Enter a valid phone number'),
+  occasionNotes: z.string().trim().max(500).optional().nullable().default(''),
+  adminNotes: z.string().trim().max(500).optional().nullable().default(''),
+});
+
+function generateBookingCode(): string {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const suffix = letters[Math.floor(Math.random() * letters.length)];
+  return `GV-${num}${suffix}`;
+}
+
 const createTableSchema = z.object({
-  spaceId: z.string().uuid(),
+  spaceId: z.string().uuid().nullable().optional(),
   label: z.string().trim().min(1).max(60),
   seats: z.coerce.number().int().min(1).max(80),
   sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
   active: z.boolean().optional().default(true),
 });
 
-const updateTableSchema = createTableSchema.omit({ spaceId: true }).partial();
+const updateTableSchema = z.object({
+  spaceId: z.string().uuid().nullable().optional(),
+  label: z.string().trim().min(1).max(60).optional(),
+  seats: z.coerce.number().int().min(1).max(80).optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  active: z.boolean().optional(),
+});
 
 const createBlockedSlotSchema = z.object({
   spaceId: z.string().uuid(),
@@ -207,6 +238,108 @@ router.get('/bookings', async (req, res, next) => {
   }
 });
 
+router.post('/bookings', async (req, res, next) => {
+  try {
+    const data = createBookingSchema.parse(req.body);
+
+    const space = data.spaceId
+      ? await prisma.space.findUnique({
+          where: { id: data.spaceId },
+          include: {
+            tables: {
+              where: { active: true },
+              orderBy: [{ seats: 'asc' }, { sortOrder: 'asc' }],
+            },
+          },
+        })
+      : null;
+
+    if (data.spaceId && !space) {
+      return res.status(404).json({ error: 'Space not found' });
+    }
+
+    let assignedTableId: string | null = data.tableId || null;
+
+    if (assignedTableId) {
+      const cafeTable = await prisma.cafeTable.findUnique({ where: { id: assignedTableId } });
+      if (!cafeTable) {
+        return res.status(404).json({ error: 'Table not found' });
+      }
+      if (space && cafeTable.spaceId !== space.id) {
+        return res.status(400).json({ error: 'Table does not belong to the selected space' });
+      }
+      if (!space) {
+        data.spaceId = cafeTable.spaceId;
+      }
+    } else if (data.type === BookingType.TABLE && space && space.tables.length > 0) {
+      const taken = await prisma.booking.findMany({
+        where: {
+          spaceId: space.id,
+          date: data.date,
+          timeSlot: data.timeSlot,
+          status: { in: ['PENDING', 'CONFIRMED', 'SEATED'] },
+          tableId: { not: null },
+        },
+        select: { tableId: true },
+      });
+      const takenIds = new Set(taken.map((b) => b.tableId as string));
+      const auto = space.tables.find(
+        (t) => !takenIds.has(t.id) && t.seats >= data.guestCount,
+      );
+      if (auto) assignedTableId = auto.id;
+    }
+
+    if (assignedTableId) {
+      const clash = await prisma.booking.findFirst({
+        where: {
+          tableId: assignedTableId,
+          date: data.date,
+          timeSlot: data.timeSlot,
+          status: { in: ['PENDING', 'CONFIRMED', 'SEATED'] },
+        },
+      });
+      if (clash) {
+        return res.status(409).json({
+          error: 'That table is already booked for this date and time slot.',
+        });
+      }
+    }
+
+    let code = generateBookingCode();
+    for (let i = 0; i < 5; i++) {
+      const exists = await prisma.booking.findUnique({ where: { code } });
+      if (!exists) break;
+      code = generateBookingCode();
+    }
+
+    const booking = await prisma.booking.create({
+      data: {
+        code,
+        type: data.type,
+        status: data.status,
+        spaceId: data.spaceId || space?.id || null,
+        tableId: assignedTableId,
+        date: data.date,
+        timeSlot: data.timeSlot,
+        guestCount: data.guestCount,
+        customerName: data.customerName,
+        customerPhone: data.customerPhone,
+        occasionNotes: data.occasionNotes || null,
+        adminNotes: data.adminNotes || null,
+        utmSource: 'admin',
+      },
+      include: {
+        space: { select: { id: true, slug: true, name: true } },
+        table: { select: { id: true, label: true, seats: true, spaceId: true } },
+      },
+    });
+
+    res.status(201).json({ booking });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.patch('/bookings/:id', async (req, res, next) => {
   try {
     const data = updateBookingSchema.parse(req.body);
@@ -351,8 +484,22 @@ router.delete('/spaces/:id', async (req, res, next) => {
       ok: true,
       detachedBookings: space._count.bookings,
       removedBlocks: space._count.blockedSlots,
-      removedTables: space._count.tables,
+      unlinkedTables: space._count.tables,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/tables', async (_req, res, next) => {
+  try {
+    const tables = await prisma.cafeTable.findMany({
+      include: {
+        space: { select: { id: true, name: true, slug: true } },
+      },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+    });
+    res.json({ tables });
   } catch (err) {
     next(err);
   }
@@ -361,31 +508,44 @@ router.delete('/spaces/:id', async (req, res, next) => {
 router.post('/tables', async (req, res, next) => {
   try {
     const data = createTableSchema.parse(req.body);
-    const space = await prisma.space.findUnique({ where: { id: data.spaceId } });
-    if (!space) {
-      return res.status(404).json({ error: 'Space not found' });
+    const spaceId = data.spaceId ?? null;
+
+    if (spaceId) {
+      const space = await prisma.space.findUnique({ where: { id: spaceId } });
+      if (!space) {
+        return res.status(404).json({ error: 'Space not found' });
+      }
     }
 
     const clash = await prisma.cafeTable.findFirst({
-      where: { spaceId: data.spaceId, label: data.label },
+      where: spaceId
+        ? { spaceId, label: data.label }
+        : { spaceId: null, label: data.label },
     });
     if (clash) {
-      return res.status(409).json({ error: `Table "${data.label}" already exists in this space` });
+      return res.status(409).json({
+        error: spaceId
+          ? `Table "${data.label}" already exists in this space`
+          : `Table "${data.label}" already exists`,
+      });
     }
 
     const maxSort = await prisma.cafeTable.aggregate({
-      where: { spaceId: data.spaceId },
+      where: spaceId ? { spaceId } : { spaceId: null },
       _max: { sortOrder: true },
     });
     const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
 
     const table = await prisma.cafeTable.create({
       data: {
-        spaceId: data.spaceId,
+        spaceId,
         label: data.label,
         seats: data.seats,
         sortOrder,
         active: data.active ?? true,
+      },
+      include: {
+        space: { select: { id: true, name: true, slug: true } },
       },
     });
     res.status(201).json({ table });
@@ -402,22 +562,37 @@ router.patch('/tables/:id', async (req, res, next) => {
       return res.status(404).json({ error: 'Table not found' });
     }
 
-    if (data.label && data.label !== existing.label) {
+    const nextSpaceId = data.spaceId !== undefined ? data.spaceId : existing.spaceId;
+    const nextLabel = data.label !== undefined ? data.label : existing.label;
+
+    if (data.spaceId) {
+      const space = await prisma.space.findUnique({ where: { id: data.spaceId } });
+      if (!space) {
+        return res.status(404).json({ error: 'Space not found' });
+      }
+    }
+
+    if (nextLabel !== existing.label || nextSpaceId !== existing.spaceId) {
       const clash = await prisma.cafeTable.findFirst({
-        where: {
-          spaceId: existing.spaceId,
-          label: data.label,
-          id: { not: existing.id },
-        },
+        where: nextSpaceId
+          ? { spaceId: nextSpaceId, label: nextLabel, id: { not: existing.id } }
+          : { spaceId: null, label: nextLabel, id: { not: existing.id } },
       });
       if (clash) {
-        return res.status(409).json({ error: `Table "${data.label}" already exists in this space` });
+        return res.status(409).json({
+          error: nextSpaceId
+            ? `Table "${nextLabel}" already exists in this space`
+            : `Table "${nextLabel}" already exists`,
+        });
       }
     }
 
     const table = await prisma.cafeTable.update({
       where: { id: req.params.id },
       data,
+      include: {
+        space: { select: { id: true, name: true, slug: true } },
+      },
     });
     res.json({ table });
   } catch (err) {
