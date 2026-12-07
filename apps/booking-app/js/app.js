@@ -180,6 +180,8 @@
     return 'sent';
   }
   const STATUS_LABEL = { sent: 'Sent', preparing: 'Preparing', ready: 'Ready', cancelled: 'Cancelled' };
+  const ACTIVE_STATUSES = { sent: 1, preparing: 1, ready: 1 };
+  const MODE_LABEL = { pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' };
   const clock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   function ago(ts) {
     const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -189,6 +191,29 @@
     return m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ago';
   }
   const findOrder = no => S.orders.find(o => String(o.no) === String(no));
+  function isActiveOrder(o) {
+    return !!ACTIVE_STATUSES[statusOf(o)];
+  }
+  /** Pickup / delivery tickets still in flight (not dine-in rounds). */
+  function ongoingTickets() {
+    return S.orders
+      .filter((o) => o.mode !== 'dine' && isActiveOrder(o))
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  function orderCardHtml(o) {
+    const st = statusOf(o);
+    const qty = (o.items || []).reduce((n, l) => n + l.qty, 0);
+    return `<button class="ord-card" data-order="${o.no}" type="button"><span class="no">${o.no}</span><span class="mid"><b>${qty} items \u00B7 ${money(o.total)}</b><span>${clock(o.createdAt)} \u00B7 ${MODE_LABEL[o.mode] || o.mode}</span></span><span class="status ${st}">${STATUS_LABEL[st]}</span></button>`;
+  }
+  function navBadgeCount() {
+    const tickets = ongoingTickets().length;
+    const tabRounds = S.sessionCode
+      ? S.orders.filter((o) => o.mode === 'dine' && (o.sessionCode === S.sessionCode || o.sessionId === S.sessionId) && isActiveOrder(o)).length
+      : 0;
+    if (cartCount()) return cartCount();
+    if (tickets || S.sessionCode) return Math.max(1, tickets + (S.sessionCode ? Math.max(1, tabRounds) : 0));
+    return 0;
+  }
 
   /* ---------------- ui plumbing ---------------- */
   let cleanup = null, tick = null;
@@ -205,7 +230,7 @@
   const pageEl = () => $('.page', root);
 
   function navHtml(active) {
-    const n = cartCount();
+    const n = navBadgeCount();
     const a = (id, href, icon, label, badge) => `<a href="${href}" class="${active === id ? 'on' : ''}">${icon}<span>${label}</span>${badge ? `<b class="badge" data-cart>${badge}</b>` : ''}</a>`;
     return `<nav class="nav">${a('menu', '#/menu', I.menu, 'Menu')}${a('order', '#/cart', I.order, 'Order', n)}${a('account', '#/account', I.user, 'Account')}</nav>`;
   }
@@ -577,13 +602,58 @@
     const el = mount(
       `${topbar(backBtn, '', '')}
        <div id="cartbody"></div>`,
-      '', {}
+      '', { nav: 'order' }
     );
     const body = $('#cartbody', el);
     let dock;
 
     function draw() {
       if (!S.cart.length) {
+        const tickets = ongoingTickets();
+        const ticketList = tickets.map(orderCardHtml).join('');
+
+        if (S.sessionCode) {
+          const dineRounds = S.orders
+            .filter((o) => o.mode === 'dine' && (o.sessionCode === S.sessionCode || o.sessionId === S.sessionId) && statusOf(o) !== 'cancelled')
+            .sort((a, b) => (a.round || 0) - (b.round || 0) || (a.createdAt || 0) - (b.createdAt || 0));
+          const tabTotal = dineRounds.reduce((n, o) => n + (o.total || 0), 0);
+          const roundLines = dineRounds.length
+            ? dineRounds.map((o, i) => {
+                const st = statusOf(o);
+                // Guest-facing round = position among active rounds (skips cancelled / prior gaps)
+                return `<button class="ord-card" data-round="${o.no}" type="button"><span class="no">R${i + 1}</span><span class="mid"><b>${o.items.reduce((n, l) => n + l.qty, 0)} items \u00B7 ${money(o.total)}</b><span>Ticket #${o.no} \u00B7 ${STATUS_LABEL[st]}</span></span><span class="status ${st}">${STATUS_LABEL[st]}</span></button>`;
+              }).join('')
+            : '<p class="note">Rounds will show here after you add to the tab.</p>';
+          body.innerHTML = `<div class="page-pad" style="padding-bottom:160px">
+            <h1 class="title">Your <em>orders</em></h1>
+            <p class="note" style="margin:0 0 12px">Open tab and anything still cooking show here.</p>
+            <div class="label">Table tab · ${esc(S.sessionCode)}</div>
+            <button class="ord-card tab-card" data-act="tab" type="button"><span class="no">TAB</span><span class="mid"><b>Table ${S.table || '?'} · open</b><span>${dineRounds.length || 0} round${dineRounds.length === 1 ? '' : 's'} \u00B7 ${money(tabTotal)}</span></span><span class="status sent">Open</span></button>
+            <div class="label">Rounds on this bill</div>
+            ${roundLines}
+            <div class="totals" style="margin-top:14px"><div class="tt"><span>Tab total</span><span>${money(tabTotal)}</span></div></div>
+            ${tickets.length ? `<div class="label">Pickup &amp; delivery</div>${ticketList}` : ''}
+          </div>`;
+          if (!dock) { dock = document.createElement('div'); dock.className = 'dock with-nav sticky-cta'; pageEl().appendChild(dock); }
+          else dock.className = 'dock with-nav sticky-cta';
+          dock.innerHTML = `<button class="cta live" data-act="tab"><span>Open tab / request bill</span><span class="r">${money(tabTotal)}</span></button>
+            <button class="cta" data-act="menu" style="justify-content:center;margin-top:8px">Order more</button>`;
+          return;
+        }
+
+        if (tickets.length) {
+          body.innerHTML = `<div class="page-pad" style="padding-bottom:110px">
+            <h1 class="title">Your <em>orders</em></h1>
+            <p class="note" style="margin:0 0 12px">Orders still in the kitchen or ready to collect.</p>
+            <div class="label">Ongoing</div>
+            ${ticketList}
+            <button class="cta" data-act="menu" style="justify-content:center;margin-top:16px">Order more</button>
+            ${S.orders.some((o) => !isActiveOrder(o)) ? '<button class="link-btn" data-act="account">See past orders</button>' : ''}
+          </div>`;
+          if (dock) dock.remove(); dock = null;
+          return;
+        }
+
         body.innerHTML = `<div class="page-pad"><h1 class="title">Your <em>order</em></h1><div class="empty"><div class="big">\uD83E\uDDFA</div>Nothing here yet.<br>Add something tasty from the menu.</div>
           <button class="cta live" style="justify-content:center;margin-top:8px" data-act="menu">Browse the menu</button>
           ${S.orders.length ? '<button class="link-btn" data-act="account">See my previous orders</button>' : ''}</div>`;
@@ -596,7 +666,7 @@
           <div class="info"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}<div class="pr">${money(l.price * l.qty)}</div></div>
           <div class="stepper"><button data-q="-1" data-i="${i}" aria-label="Less">${I.minus}</button><span>${l.qty}</span><button data-q="1" data-i="${i}" aria-label="More">${I.plus}</button></div>
         </div>`).join('');
-      body.innerHTML = `<div class="page-pad">
+      body.innerHTML = `<div class="page-pad" style="padding-bottom:160px">
         <h1 class="title" style="margin-bottom:14px">Your <em>order</em></h1>
         ${lines}
         <div class="label">How would you like it?</div>
@@ -609,7 +679,13 @@
         <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter${S.mode === 'dine' ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.</p>
         <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartTotal())}</span></div><div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
       </div>`;
-      if (!dock) { dock = document.createElement('div'); dock.className = 'dock'; pageEl().appendChild(dock); }
+      if (!dock) {
+        dock = document.createElement('div');
+        dock.className = 'dock with-nav sticky-cta';
+        pageEl().appendChild(dock);
+      } else {
+        dock.className = 'dock with-nav sticky-cta';
+      }
       dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' ? 'Add to table tab' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
     }
     draw();
@@ -617,6 +693,10 @@
     el.parentNode.addEventListener('click', e => {
       const act = e.target.closest('[data-act]');
       if (act) return handleAct(act.dataset.act);
+      const round = e.target.closest('[data-round]');
+      if (round && !S.cart.length && S.sessionCode) return go('/tab/' + S.sessionCode);
+      const ord = e.target.closest('[data-order]');
+      if (ord && !S.cart.length) return go('/order/' + ord.dataset.order);
       const q = e.target.closest('[data-q]');
       if (q) {
         const l = S.cart[+q.dataset.i];
@@ -892,12 +972,13 @@
           ? '<div class="ready-banner show">✅<div>Tab closed<span>See you next time.</span></div></div>'
           : '';
 
-      $('#tab-rounds', el).innerHTML = active.length
-        ? active.map((o) => {
+      const roundsSorted = active.slice().sort((a, b) => (a.round || 0) - (b.round || 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      $('#tab-rounds', el).innerHTML = roundsSorted.length
+        ? roundsSorted.map((o, i) => {
             const st = statusOf(o);
             const lines = o.items.map((l) => `${l.qty}× ${esc(l.name)}`).join(', ');
             return `<button class="r round-row" data-order="${o.no}" type="button">
-              <span class="q">R${o.round || '—'}</span>
+              <span class="q">R${i + 1}</span>
               <div style="flex:1;min-width:0"><div class="nm">Ticket #${o.no} · ${STATUS_LABEL[st] || st}</div>
               <div class="ds">${lines}</div></div>
               <span class="p">${money(o.total)}</span>
@@ -963,23 +1044,21 @@
      ACCOUNT
   ================================================================= */
   function pageAccount() {
-    const otherOrders = S.orders.filter((o) => !(o.mode === 'dine' && (o.sessionCode || o.sessionId)));
+    // Dine-in always lives on the table tab — never list as separate tickets
+    const otherOrders = S.orders.filter((o) => o.mode !== 'dine');
     const tabCard = S.sessionCode
       ? `<button class="ord-card tab-card" data-tab="${esc(S.sessionCode)}"><span class="no">TAB</span><span class="mid"><b>Table ${S.table || '?'} · open tab</b><span>${esc(S.sessionCode)} · request bill when done</span></span><span class="status sent">Open</span></button>`
       : '';
 
-    const orders = otherOrders.map(o => {
-      const st = statusOf(o);
-      return `<button class="ord-card" data-order="${o.no}"><span class="no">${o.no}</span><span class="mid"><b>${o.items.reduce((n, l) => n + l.qty, 0)} items \u00B7 ${money(o.total)}</b><span>${clock(o.createdAt)} \u00B7 ${{ pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' }[o.mode]}</span></span><span class="status ${st}">${STATUS_LABEL[st]}</span></button>`;
-    }).join('');
+    const orders = otherOrders.map(orderCardHtml).join('');
 
     const el = mount(
       `${topbar(`<span class="brand">${esc(C.name)}</span>`, '', S.table ? `<span class="table-chip" style="margin-right:2px"><i></i>Table ${S.table}</span>` : '')}
        <div class="page-pad" style="padding-bottom:110px">
          <h1 class="title" style="margin:6px 0 4px">Your <em>account</em></h1>
-         <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Dine-in rounds share one table tab. Pickup and delivery stay as single tickets.</p>
+         <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Live pickup and your open tab also show under <b>Order</b>.</p>
          ${tabCard ? `<div class="label">Table tab</div>${tabCard}` : ''}
-         <div class="label">${tabCard ? 'Other tickets' : 'Recent orders'}</div>
+         <div class="label">${tabCard ? 'Pickup & delivery' : 'Recent orders'}</div>
          ${orders || (!tabCard ? '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>' : '<p class="note">No pickup/delivery tickets on this phone.</p>')}
          <button class="link-btn" data-act="clear">Clear my saved details and orders</button>
        </div>`, '', { nav: 'account' }

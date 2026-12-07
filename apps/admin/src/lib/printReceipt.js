@@ -16,7 +16,8 @@ function esc(value) {
 }
 
 function stamp(isoOrDate = new Date()) {
-  const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate || Date.now());
+  const safe = Number.isNaN(date.getTime()) ? new Date() : date;
   return new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
     day: 'numeric',
@@ -27,7 +28,7 @@ function stamp(isoOrDate = new Date()) {
     second: '2-digit',
     hour12: true,
   })
-    .format(date)
+    .format(safe)
     .replace(/\b(am|pm)\b/i, (part) => part.toLowerCase());
 }
 
@@ -198,19 +199,39 @@ export function printCafeReceipt(input) {
     <p class="thanks">${esc(input.footerNote || 'Thank you · Visit again')}</p>
   </div>
   <script>
-    window.onload = function () {
-      window.print();
-      setTimeout(function () { window.close(); }, 300);
-    };
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        window.focus();
+        window.print();
+      }, 50);
+    });
   </script>
 </body>
 </html>`;
 
-  const w = window.open('', '_blank', 'noopener,noreferrer,width=420,height=720');
-  if (!w) return false;
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
+  // Blob URL avoids blank about:blank when Brave blocks document.write / noopener popups
+  const blob = new Blob([html], { type: 'text/html' });
+  const url = URL.createObjectURL(blob);
+  const w = window.open(url, '_blank', 'width=420,height=720');
+  if (!w) {
+    URL.revokeObjectURL(url);
+    // Fallback: hidden iframe print (no popup)
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument || iframe.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    iframe.contentWindow.focus();
+    iframe.contentWindow.print();
+    setTimeout(() => {
+      iframe.remove();
+    }, 1000);
+    return true;
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return true;
 }
 

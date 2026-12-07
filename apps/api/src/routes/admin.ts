@@ -262,6 +262,9 @@ router.get('/stats', async (_req, res, next) => {
     const weekDays = Array.from({ length: 7 }, (_, i) => addDaysIso(weekStart, i));
     const weekEnd = weekDays[6];
 
+    const dayStart = startOfCafeDayUtc(today);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
     const [
       totalBookings,
       pendingCount,
@@ -275,6 +278,10 @@ router.get('/stats', async (_req, res, next) => {
       completedToday,
       confirmedToday,
       activeTableCount,
+      openSessions,
+      closedSessionsToday,
+      billsRequested,
+      activeKitchenOrders,
     ] = await Promise.all([
       prisma.booking.count(),
       prisma.booking.count({ where: { status: 'PENDING' } }),
@@ -328,6 +335,23 @@ router.get('/stats', async (_req, res, next) => {
         where: { date: today, status: 'CONFIRMED' },
       }),
       prisma.cafeTable.count({ where: { active: true } }),
+      // QR dine-in floor (booking-app table tabs)
+      prisma.tableSession.findMany({
+        where: { status: { in: ACTIVE_SESSION_STATUSES } },
+        select: { id: true, tableNumber: true, status: true },
+      }),
+      prisma.tableSession.count({
+        where: {
+          status: { in: [TableSessionStatus.PAID, TableSessionStatus.CLOSED] },
+          OR: [
+            { closedAt: { gte: dayStart, lt: dayEnd } },
+            { paidAt: { gte: dayStart, lt: dayEnd } },
+            { updatedAt: { gte: dayStart, lt: dayEnd } },
+          ],
+        },
+      }),
+      prisma.tableSession.count({ where: { status: TableSessionStatus.BILL_REQUESTED } }),
+      prisma.foodOrder.count({ where: { status: { in: ACTIVE_KITCHEN_STATUSES } } }),
     ]);
 
     const totalRedemptions = offers.reduce((sum, o) => sum + o.redemptionCount, 0);
@@ -339,10 +363,17 @@ router.get('/stats', async (_req, res, next) => {
     const weekGuests = weekBookings.reduce((sum, b) => sum + b.guestCount, 0);
     const weekTotal = weekBookings.length;
 
-    const activeTables = new Set(
+    const bookingActiveTables = new Set(
       seatedToday.map((b) => b.tableId).filter((id): id is string => Boolean(id)),
     ).size;
-    const guestsOnFloor = seatedToday.reduce((sum, b) => sum + b.guestCount, 0);
+    const orderingActiveTables = new Set(openSessions.map((s) => s.tableNumber)).size;
+    // Prefer live QR tabs; fall back to reservation "seated" if no open tabs
+    const activeTables = orderingActiveTables || bookingActiveTables;
+    const guestsFromBookings = seatedToday.reduce((sum, b) => sum + b.guestCount, 0);
+    // Sessions don't store party size — count open tabs as parties on floor
+    const guestsOnFloor = guestsFromBookings || openSessions.length;
+    const completedTables = closedSessionsToday || completedToday;
+    const floorAttention = pendingCount + billsRequested;
     const floorOccupancyPct =
       activeTableCount > 0 ? Math.min(100, Math.round((activeTables / activeTableCount) * 100)) : 0;
 
@@ -392,8 +423,12 @@ router.get('/stats', async (_req, res, next) => {
       },
       floor: {
         activeTables,
-        completedTables: completedToday,
-        pendingCount,
+        completedTables,
+        pendingCount: floorAttention,
+        bookingPending: pendingCount,
+        billsRequested,
+        openTabs: openSessions.length,
+        activeKitchenOrders,
         confirmedToday,
         guestsOnFloor,
         activeTableCount,

@@ -1746,11 +1746,7 @@ export default function App() {
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 0 }}
-                  onClick={() => {
-                    setStatusFilter('SEATED');
-                    setDateFilter(stats?.today || '');
-                    setTab('bookings');
-                  }}
+                  onClick={() => goTab('orders')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">
@@ -1760,18 +1756,14 @@ export default function App() {
                   </div>
                   <RollingNumber value={floorStats?.activeTables ?? 0} className="floor-kpi-value" />
                   <div className="floor-kpi-label">Active tables</div>
-                  <p className="floor-kpi-sub">Seated from the booking app · still dining</p>
+                  <p className="floor-kpi-sub">Open QR dine-in tabs · still dining</p>
                 </button>
 
                 <button
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 1 }}
-                  onClick={() => {
-                    setStatusFilter('COMPLETED');
-                    setDateFilter(stats?.today || '');
-                    setTab('bookings');
-                  }}
+                  onClick={() => goTab('orders')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">
@@ -1784,7 +1776,7 @@ export default function App() {
                     className="floor-kpi-value"
                   />
                   <div className="floor-kpi-label">Completed tables</div>
-                  <p className="floor-kpi-sub">Order done · offer dessert or another dish</p>
+                  <p className="floor-kpi-sub">Tabs paid / closed today · offer dessert</p>
                 </button>
 
                 <button
@@ -1792,8 +1784,11 @@ export default function App() {
                   className="floor-kpi floor-kpi-accent"
                   style={{ '--i': 2 }}
                   onClick={() => {
-                    setStatusFilter('PENDING');
-                    setTab('bookings');
+                    if ((floorStats?.billsRequested ?? 0) > 0) goTab('orders');
+                    else {
+                      setStatusFilter('PENDING');
+                      setTab('bookings');
+                    }
                   }}
                 >
                   <div className="floor-kpi-top">
@@ -1806,19 +1801,19 @@ export default function App() {
                     value={floorStats?.pendingCount ?? 0}
                     className="floor-kpi-value"
                   />
-                  <div className="floor-kpi-label">Pending approvals</div>
-                  <p className="floor-kpi-sub">New requests waiting for confirmation</p>
+                  <div className="floor-kpi-label">Needs attention</div>
+                  <p className="floor-kpi-sub">
+                    {(floorStats?.billsRequested ?? 0) > 0
+                      ? `${floorStats.billsRequested} bill request${floorStats.billsRequested === 1 ? '' : 's'}${(floorStats?.bookingPending ?? 0) > 0 ? ` · ${floorStats.bookingPending} booking` : ''}`
+                      : 'Bill requests + booking approvals'}
+                  </p>
                 </button>
 
                 <button
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 3 }}
-                  onClick={() => {
-                    setStatusFilter('SEATED');
-                    setDateFilter(stats?.today || '');
-                    setTab('bookings');
-                  }}
+                  onClick={() => goTab('orders')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">
@@ -1830,9 +1825,9 @@ export default function App() {
                     value={floorStats?.guestsOnFloor ?? 0}
                     className="floor-kpi-value"
                   />
-                  <div className="floor-kpi-label">Guests seated</div>
+                  <div className="floor-kpi-label">Open tabs</div>
                   <p className="floor-kpi-sub">
-                    {floorStats?.confirmedToday ?? 0} more confirmed later today
+                    {floorStats?.activeKitchenOrders ?? 0} kitchen ticket{(floorStats?.activeKitchenOrders ?? 0) === 1 ? '' : 's'} in flight
                   </p>
                 </button>
               </section>

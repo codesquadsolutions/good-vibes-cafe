@@ -91,6 +91,98 @@ export default function OrdersPanel({ onError }) {
     [holds],
   );
 
+  const sessionById = useMemo(() => {
+    const map = new Map();
+    sessions.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [sessions]);
+
+  /** One row per dine-in tab; pickup/delivery stay as single tickets. */
+  const billRows = useMemo(() => {
+    const groups = new Map();
+    const singles = [];
+
+    for (const order of orders) {
+      if (order.mode === 'dine' && order.sessionId) {
+        let group = groups.get(order.sessionId);
+        if (!group) {
+          group = {
+            kind: 'session',
+            id: order.sessionId,
+            code: order.session?.code || order.sessionId.slice(0, 8),
+            tableNumber: order.tableNumber,
+            customerName: order.customerName,
+            customerPhone: order.customerPhone,
+            createdAt: order.createdAt,
+            tickets: [],
+          };
+          groups.set(order.sessionId, group);
+        }
+        group.tickets.push(order);
+        if (Date.parse(order.createdAt) < Date.parse(group.createdAt)) {
+          group.createdAt = order.createdAt;
+        }
+        if (order.session?.code) group.code = order.session.code;
+        continue;
+      }
+      singles.push({ kind: 'order', order });
+    }
+
+    const rows = [
+      ...Array.from(groups.values()).map((group) => {
+        const tickets = group.tickets
+          .slice()
+          .sort((a, b) => (a.round || 0) - (b.round || 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        const active = tickets.filter((t) => t.status !== 'cancelled');
+        const items = active.flatMap((t) => t.items || []);
+        const total = active.reduce((sum, t) => sum + (t.total || 0), 0);
+        const live = sessionById.get(group.id);
+        let status = live?.status || 'open';
+        if (!live) {
+          if (active.length === 0) status = 'cancelled';
+          else if (active.every((t) => t.status === 'served')) status = 'served';
+          else if (active.some((t) => t.status === 'ready')) status = 'ready';
+          else if (active.some((t) => t.status === 'preparing')) status = 'preparing';
+          else status = 'sent';
+        }
+        return {
+          kind: 'session',
+          id: group.id,
+          code: live?.code || group.code,
+          tableNumber: live?.tableNumber || group.tableNumber,
+          customerName: live?.customerName || group.customerName,
+          customerPhone: live?.customerPhone || group.customerPhone,
+          createdAt: group.createdAt,
+          roundCount: active.length,
+          items,
+          total: live?.billTotal ?? total,
+          status,
+          tickets,
+          session: live || {
+            id: group.id,
+            code: group.code,
+            tableNumber: group.tableNumber,
+            customerName: group.customerName,
+            customerPhone: group.customerPhone,
+            billTotal: total,
+            roundCount: active.length,
+            status,
+            orders: tickets,
+            createdAt: group.createdAt,
+          },
+        };
+      }),
+      ...singles,
+    ];
+
+    rows.sort((a, b) => {
+      const ta = a.kind === 'session' ? a.createdAt : a.order.createdAt;
+      const tb = b.kind === 'session' ? b.createdAt : b.order.createdAt;
+      return Date.parse(tb) - Date.parse(ta);
+    });
+    return rows;
+  }, [orders, sessionById]);
+
   const setStatusFor = async (order, next) => {
     try {
       await adminApi.updateFoodOrder(order.id, { status: next });
@@ -263,9 +355,9 @@ export default function OrdersPanel({ onError }) {
             </button>
           </div>
 
-          {loading && !orders.length ? (
+          {loading && !billRows.length ? (
             <div className="empty-state">Loading orders…</div>
-          ) : !orders.length ? (
+          ) : !billRows.length ? (
             <div className="empty-state">No food orders match these filters.</div>
           ) : (
             <div className="orders-table-wrap">
@@ -283,59 +375,149 @@ export default function OrdersPanel({ onError }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((order) => (
-                    <tr key={order.id}>
-                      <td><strong>{order.number}</strong></td>
-                      <td>{new Date(order.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</td>
-                      <td>
-                        <div>{order.customerName}</div>
-                        <div className="muted">+91 {order.customerPhone}</div>
-                      </td>
-                      <td>
-                        {modeLabel(order.mode, order.tableNumber)}
-                        {order.round ? <div className="muted">Round {order.round}{order.session?.code ? ` · ${order.session.code}` : ''}</div> : null}
-                      </td>
-                      <td>
-                        {(order.items || []).slice(0, 3).map((item) => (
-                          <div key={item.id}>{item.quantity}× {item.name}</div>
-                        ))}
-                        {(order.items || []).length > 3 ? (
-                          <div className="muted">+{order.items.length - 3} more</div>
-                        ) : null}
-                      </td>
-                      <td>{money(order.total)}</td>
-                      <td><span className={`status-pill ${order.status}`}>{order.status}</span></td>
-                      <td className="row-actions">
-                        <button type="button" className="btn btn-ghost btn-icon" onClick={() => printKitchenTicket(order)} title="Print">
-                          <Printer size={15} />
-                        </button>
-                        {order.status === 'sent' || order.status === 'preparing' ? (
-                          <button type="button" className="btn btn-danger" onClick={() => setStatusFor(order, 'cancelled')}>
-                            Cancel
-                          </button>
-                        ) : null}
-                        {order.status === 'ready' ? (
-                          <button type="button" className="btn btn-dark" onClick={() => setStatusFor(order, 'served')}>
-                            Served
-                          </button>
-                        ) : null}
-                        {order.status === 'cancelled' || order.status === 'served' || order.status === 'ready' ? null : (
+                  {billRows.map((row) => {
+                    if (row.kind === 'session') {
+                      const statusClass =
+                        row.status === 'bill_requested'
+                          ? 'ready'
+                          : row.status === 'open'
+                            ? 'sent'
+                            : row.status;
+                      return (
+                        <tr key={`session-${row.id}`}>
+                          <td>
+                            <strong>Bill</strong>
+                            <div className="muted">{row.code}</div>
+                          </td>
+                          <td>
+                            {new Date(row.createdAt).toLocaleTimeString('en-IN', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </td>
+                          <td>
+                            <div>{row.customerName}</div>
+                            <div className="muted">+91 {row.customerPhone}</div>
+                          </td>
+                          <td>
+                            Table {row.tableNumber}
+                            <div className="muted">
+                              {row.roundCount} round{row.roundCount === 1 ? '' : 's'} · one bill
+                            </div>
+                          </td>
+                          <td>
+                            {row.items.slice(0, 4).map((item) => (
+                              <div key={item.id}>
+                                {item.quantity}× {item.name}
+                              </div>
+                            ))}
+                            {row.items.length > 4 ? (
+                              <div className="muted">+{row.items.length - 4} more</div>
+                            ) : null}
+                          </td>
+                          <td>{money(row.total)}</td>
+                          <td>
+                            <span className={`status-pill ${statusClass}`}>
+                              {row.status === 'bill_requested' ? 'bill' : row.status}
+                            </span>
+                          </td>
+                          <td className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              onClick={() => printTableSessionBill(row.session)}
+                              title="Print bill"
+                            >
+                              <Printer size={15} />
+                            </button>
+                            {row.status === 'open' || row.status === 'bill_requested' ? (
+                              <button
+                                type="button"
+                                className="btn btn-dark"
+                                onClick={() => {
+                                  printTableSessionBill(row.session, { paidBy: 'Counter' });
+                                  setSessionStatus(row.session, 'paid');
+                                }}
+                              >
+                                Mark paid
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    const order = row.order;
+                    return (
+                      <tr key={order.id}>
+                        <td><strong>{order.number}</strong></td>
+                        <td>
+                          {new Date(order.createdAt).toLocaleTimeString('en-IN', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td>
+                          <div>{order.customerName}</div>
+                          <div className="muted">+91 {order.customerPhone}</div>
+                        </td>
+                        <td>{modeLabel(order.mode, order.tableNumber)}</td>
+                        <td>
+                          {(order.items || []).slice(0, 3).map((item) => (
+                            <div key={item.id}>
+                              {item.quantity}× {item.name}
+                            </div>
+                          ))}
+                          {(order.items || []).length > 3 ? (
+                            <div className="muted">+{order.items.length - 3} more</div>
+                          ) : null}
+                        </td>
+                        <td>{money(order.total)}</td>
+                        <td><span className={`status-pill ${order.status}`}>{order.status}</span></td>
+                        <td className="row-actions">
                           <button
                             type="button"
-                            className="btn btn-outline"
-                            onClick={() =>
-                              setStatusFor(
-                                order,
-                                order.status === 'sent' ? 'preparing' : 'ready',
-                              )
-                            }
+                            className="btn btn-ghost btn-icon"
+                            onClick={() => printKitchenTicket(order)}
+                            title="Print"
                           >
-                            Advance
+                            <Printer size={15} />
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                          {order.status === 'sent' || order.status === 'preparing' ? (
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              onClick={() => setStatusFor(order, 'cancelled')}
+                            >
+                              Cancel
+                            </button>
+                          ) : null}
+                          {order.status === 'ready' ? (
+                            <button
+                              type="button"
+                              className="btn btn-dark"
+                              onClick={() => setStatusFor(order, 'served')}
+                            >
+                              Served
+                            </button>
+                          ) : null}
+                          {order.status === 'cancelled' ||
+                          order.status === 'served' ||
+                          order.status === 'ready' ? null : (
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              onClick={() =>
+                                setStatusFor(order, order.status === 'sent' ? 'preparing' : 'ready')
+                              }
+                            >
+                              Advance
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
