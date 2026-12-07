@@ -15,11 +15,22 @@ const loginSchema = z.object({
 const updateBookingSchema = z.object({
   status: z.nativeEnum(BookingStatus).optional(),
   spaceId: z.string().uuid().nullable().optional(),
+  tableId: z.string().uuid().nullable().optional(),
   adminNotes: z.string().max(500).nullable().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   timeSlot: z.string().min(4).max(16).optional(),
   guestCount: z.coerce.number().int().min(1).max(80).optional(),
 });
+
+const createTableSchema = z.object({
+  spaceId: z.string().uuid(),
+  label: z.string().trim().min(1).max(60),
+  seats: z.coerce.number().int().min(1).max(80),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
+  active: z.boolean().optional().default(true),
+});
+
+const updateTableSchema = createTableSchema.omit({ spaceId: true }).partial();
 
 const createBlockedSlotSchema = z.object({
   spaceId: z.string().uuid(),
@@ -185,6 +196,7 @@ router.get('/bookings', async (req, res, next) => {
       where,
       include: {
         space: { select: { id: true, slug: true, name: true } },
+        table: { select: { id: true, label: true, seats: true, spaceId: true } },
       },
       orderBy: [{ date: 'asc' }, { timeSlot: 'asc' }, { createdAt: 'desc' }],
     });
@@ -198,11 +210,26 @@ router.get('/bookings', async (req, res, next) => {
 router.patch('/bookings/:id', async (req, res, next) => {
   try {
     const data = updateBookingSchema.parse(req.body);
+
+    if (data.tableId) {
+      const cafeTable = await prisma.cafeTable.findUnique({ where: { id: data.tableId } });
+      if (!cafeTable) {
+        return res.status(404).json({ error: 'Table not found' });
+      }
+      if (data.spaceId && data.spaceId !== cafeTable.spaceId) {
+        return res.status(400).json({ error: 'Table does not belong to the selected space' });
+      }
+      if (data.spaceId === undefined) {
+        data.spaceId = cafeTable.spaceId;
+      }
+    }
+
     const booking = await prisma.booking.update({
       where: { id: req.params.id },
       data,
       include: {
         space: { select: { id: true, slug: true, name: true } },
+        table: { select: { id: true, label: true, seats: true, spaceId: true } },
       },
     });
     res.json({ booking });
@@ -225,6 +252,9 @@ router.get('/spaces', async (_req, res, next) => {
     const spaces = await prisma.space.findMany({
       orderBy: { sortOrder: 'asc' },
       include: {
+        tables: {
+          orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+        },
         blockedSlots: {
           orderBy: { date: 'asc' },
         },
@@ -309,7 +339,7 @@ router.delete('/spaces/:id', async (req, res, next) => {
     const space = await prisma.space.findUnique({
       where: { id: req.params.id },
       include: {
-        _count: { select: { bookings: true, blockedSlots: true } },
+        _count: { select: { bookings: true, blockedSlots: true, tables: true } },
       },
     });
     if (!space) {
@@ -321,7 +351,92 @@ router.delete('/spaces/:id', async (req, res, next) => {
       ok: true,
       detachedBookings: space._count.bookings,
       removedBlocks: space._count.blockedSlots,
+      removedTables: space._count.tables,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/tables', async (req, res, next) => {
+  try {
+    const data = createTableSchema.parse(req.body);
+    const space = await prisma.space.findUnique({ where: { id: data.spaceId } });
+    if (!space) {
+      return res.status(404).json({ error: 'Space not found' });
+    }
+
+    const clash = await prisma.cafeTable.findFirst({
+      where: { spaceId: data.spaceId, label: data.label },
+    });
+    if (clash) {
+      return res.status(409).json({ error: `Table "${data.label}" already exists in this space` });
+    }
+
+    const maxSort = await prisma.cafeTable.aggregate({
+      where: { spaceId: data.spaceId },
+      _max: { sortOrder: true },
+    });
+    const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+
+    const table = await prisma.cafeTable.create({
+      data: {
+        spaceId: data.spaceId,
+        label: data.label,
+        seats: data.seats,
+        sortOrder,
+        active: data.active ?? true,
+      },
+    });
+    res.status(201).json({ table });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/tables/:id', async (req, res, next) => {
+  try {
+    const data = updateTableSchema.parse(req.body);
+    const existing = await prisma.cafeTable.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+
+    if (data.label && data.label !== existing.label) {
+      const clash = await prisma.cafeTable.findFirst({
+        where: {
+          spaceId: existing.spaceId,
+          label: data.label,
+          id: { not: existing.id },
+        },
+      });
+      if (clash) {
+        return res.status(409).json({ error: `Table "${data.label}" already exists in this space` });
+      }
+    }
+
+    const table = await prisma.cafeTable.update({
+      where: { id: req.params.id },
+      data,
+    });
+    res.json({ table });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/tables/:id', async (req, res, next) => {
+  try {
+    const existing = await prisma.cafeTable.findUnique({
+      where: { id: req.params.id },
+      include: { _count: { select: { bookings: true } } },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+
+    await prisma.cafeTable.delete({ where: { id: req.params.id } });
+    res.json({ ok: true, detachedBookings: existing._count.bookings });
   } catch (err) {
     next(err);
   }

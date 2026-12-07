@@ -9,6 +9,7 @@ const router = Router();
 const createBookingSchema = z.object({
   type: z.nativeEnum(BookingType).default(BookingType.TABLE),
   spaceSlug: z.string().optional(),
+  tableId: z.string().uuid().optional().nullable(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
   timeSlot: z.string().min(4).max(16),
   guestCount: z.coerce.number().int().min(1).max(80),
@@ -37,6 +38,13 @@ router.get('/spaces', async (_req, res, next) => {
     const spaces = await prisma.space.findMany({
       where: { active: true },
       orderBy: { sortOrder: 'asc' },
+      include: {
+        tables: {
+          where: { active: true },
+          orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+          select: { id: true, label: true, seats: true, sortOrder: true },
+        },
+      },
     });
     res.json({ spaces });
   } catch (err) {
@@ -48,13 +56,25 @@ router.get('/availability', async (req, res, next) => {
   try {
     const date = String(req.query.date || '').trim();
     const spaceSlug = req.query.spaceSlug ? String(req.query.spaceSlug).trim() : undefined;
+    const bookingType = req.query.type ? String(req.query.type).trim().toUpperCase() : 'TABLE';
+    const guestCount = req.query.guestCount ? Number(req.query.guestCount) : 1;
+    const guests = Number.isFinite(guestCount) && guestCount > 0 ? guestCount : 1;
+    const useTables = bookingType === 'TABLE';
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ error: 'Provide a valid date (YYYY-MM-DD)' });
     }
 
     const space = spaceSlug
-      ? await prisma.space.findUnique({ where: { slug: spaceSlug } })
+      ? await prisma.space.findUnique({
+          where: { slug: spaceSlug },
+          include: {
+            tables: {
+              where: { active: true },
+              orderBy: [{ seats: 'asc' }, { sortOrder: 'asc' }],
+            },
+          },
+        })
       : null;
 
     const [blockedSlots, bookings] = await Promise.all([
@@ -71,31 +91,88 @@ router.get('/availability', async (req, res, next) => {
           status: { in: ['PENDING', 'CONFIRMED', 'SEATED'] },
           ...(space ? { spaceId: space.id } : {}),
         },
-        select: { timeSlot: true, guestCount: true, type: true, spaceId: true },
+        select: {
+          timeSlot: true,
+          guestCount: true,
+          type: true,
+          spaceId: true,
+          tableId: true,
+        },
       }),
     ]);
+
+    const activeTables = space?.tables || [];
+    const hasTables = useTables && activeTables.length > 0;
 
     const slots = TIME_SLOTS.map((slot) => {
       const blocked = blockedSlots.find(
         (b) => (!space || b.spaceId === space.id) && (b.timeSlot === null || b.timeSlot === slot),
       );
       const slotBookings = bookings.filter((b) => b.timeSlot === slot);
-      const bookedGuests = slotBookings.reduce((sum, b) => sum + b.guestCount, 0);
       const hasPrivateEvent = slotBookings.some(
         (b) => b.type === 'CELEBRATION' || b.type === 'EVENT' || b.type === 'MEETING',
       );
+
+      if (hasTables) {
+        const spaceBlockedForEvents = Boolean(blocked) || hasPrivateEvent;
+        const takenTableIds = new Set(
+          slotBookings.filter((b) => b.tableId).map((b) => b.tableId as string),
+        );
+        const availableTables = spaceBlockedForEvents
+          ? []
+          : activeTables
+              .filter((t) => !takenTableIds.has(t.id) && t.seats >= guests)
+              .map((t) => ({ id: t.id, label: t.label, seats: t.seats }));
+
+        const freeAny =
+          !spaceBlockedForEvents && activeTables.some((t) => !takenTableIds.has(t.id));
+
+        return {
+          timeSlot: slot,
+          available: !spaceBlockedForEvents && availableTables.length > 0,
+          blockedReason: blocked?.reason
+            || (hasPrivateEvent
+              ? 'Private event booked'
+              : !freeAny
+                ? 'All tables booked'
+                : availableTables.length === 0
+                  ? `No table seats ${guests}+ guests`
+                  : null),
+          remainingCapacity: availableTables.reduce((sum, t) => sum + t.seats, 0),
+          availableTables,
+          tablesTotal: activeTables.length,
+          tablesFree: spaceBlockedForEvents
+            ? 0
+            : activeTables.filter((t) => !takenTableIds.has(t.id)).length,
+        };
+      }
+
+      const bookedGuests = slotBookings.reduce((sum, b) => sum + b.guestCount, 0);
       const capacity = space ? space.capacity : 80;
       const remaining = Math.max(0, capacity - bookedGuests);
 
       return {
         timeSlot: slot,
-        available: !blocked && remaining > 0 && !(space?.slug === 'celebration-room' && hasPrivateEvent),
-        blockedReason: blocked?.reason || (space?.slug === 'celebration-room' && hasPrivateEvent ? 'Private event booked' : null),
+        available:
+          !blocked && remaining > 0 && !(space?.slug === 'celebration-room' && hasPrivateEvent),
+        blockedReason:
+          blocked?.reason ||
+          (space?.slug === 'celebration-room' && hasPrivateEvent ? 'Private event booked' : null),
         remainingCapacity: remaining,
+        availableTables: [],
+        tablesTotal: 0,
+        tablesFree: 0,
       };
     });
 
-    res.json({ date, spaceSlug: spaceSlug || null, slots });
+    res.json({
+      date,
+      spaceSlug: spaceSlug || null,
+      guestCount: guests,
+      type: bookingType,
+      hasTables,
+      slots,
+    });
   } catch (err) {
     next(err);
   }
@@ -118,7 +195,15 @@ router.post('/bookings', async (req, res, next) => {
     const data = createBookingSchema.parse(req.body);
 
     const space = data.spaceSlug
-      ? await prisma.space.findUnique({ where: { slug: data.spaceSlug } })
+      ? await prisma.space.findUnique({
+          where: { slug: data.spaceSlug },
+          include: {
+            tables: {
+              where: { active: true },
+              orderBy: [{ seats: 'asc' }, { sortOrder: 'asc' }],
+            },
+          },
+        })
       : null;
 
     if (space) {
@@ -136,6 +221,75 @@ router.post('/bookings', async (req, res, next) => {
             : `${space.name} is already reserved for that slot. Please choose another time.`,
         });
       }
+
+      if (data.type === BookingType.TABLE) {
+        const privateEvent = await prisma.booking.findFirst({
+          where: {
+            spaceId: space.id,
+            date: data.date,
+            timeSlot: data.timeSlot,
+            status: { in: ['PENDING', 'CONFIRMED', 'SEATED'] },
+            type: { in: ['CELEBRATION', 'EVENT', 'MEETING'] },
+          },
+        });
+        if (privateEvent) {
+          return res.status(409).json({
+            error: `${space.name} is reserved for a private event in that slot.`,
+          });
+        }
+      }
+    }
+
+    let assignedTableId: string | null = null;
+
+    // TABLE bookings use individual tables when the space has them.
+    if (data.type === BookingType.TABLE && space && space.tables.length > 0) {
+      const taken = await prisma.booking.findMany({
+        where: {
+          spaceId: space.id,
+          date: data.date,
+          timeSlot: data.timeSlot,
+          status: { in: ['PENDING', 'CONFIRMED', 'SEATED'] },
+          tableId: { not: null },
+        },
+        select: { tableId: true },
+      });
+      const takenIds = new Set(taken.map((b) => b.tableId as string));
+
+      if (data.tableId) {
+        const chosen = space.tables.find((t) => t.id === data.tableId);
+        if (!chosen) {
+          return res.status(400).json({ error: 'Selected table is not part of this space' });
+        }
+        if (takenIds.has(chosen.id)) {
+          return res.status(409).json({
+            error: `Table ${chosen.label} is already booked for that slot. Please pick another table.`,
+          });
+        }
+        if (chosen.seats < data.guestCount) {
+          return res.status(400).json({
+            error: `Table ${chosen.label} seats ${chosen.seats}, but you need ${data.guestCount} guests.`,
+          });
+        }
+        assignedTableId = chosen.id;
+      } else {
+        const auto = space.tables.find(
+          (t) => !takenIds.has(t.id) && t.seats >= data.guestCount,
+        );
+        if (!auto) {
+          return res.status(409).json({
+            error: `No free table in ${space.name} seats ${data.guestCount}+ guests for that slot.`,
+          });
+        }
+        assignedTableId = auto.id;
+      }
+    } else if (data.tableId) {
+      // Non-table booking types (or spaces without tables) ignore/reject explicit table picks.
+      const cafeTable = await prisma.cafeTable.findUnique({ where: { id: data.tableId } });
+      if (!cafeTable || (space && cafeTable.spaceId !== space.id)) {
+        return res.status(400).json({ error: 'Invalid table for this booking' });
+      }
+      assignedTableId = cafeTable.id;
     }
 
     let code = generateBookingCode();
@@ -150,6 +304,7 @@ router.post('/bookings', async (req, res, next) => {
         code,
         type: data.type,
         spaceId: space?.id ?? null,
+        tableId: assignedTableId,
         date: data.date,
         timeSlot: data.timeSlot,
         guestCount: data.guestCount,
@@ -163,6 +318,7 @@ router.post('/bookings', async (req, res, next) => {
       },
       include: {
         space: { select: { id: true, slug: true, name: true } },
+        table: { select: { id: true, label: true, seats: true } },
       },
     });
 

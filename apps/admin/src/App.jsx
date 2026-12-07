@@ -52,7 +52,8 @@ function slugifyName(name) {
 function formatWhatsAppGuest(booking) {
   const digits = booking.customerPhone.replace(/[^\d]/g, '');
   const phone = digits.length === 10 ? `91${digits}` : digits;
-  const msg = `Hi ${booking.customerName}! Your booking (${booking.code}) at Good Vibes Cafe, Bogadi Main Road, Mysuru is ${booking.status} for ${booking.date} at ${booking.timeSlot} (${booking.guestCount} guests${booking.space ? `, ${booking.space.name}` : ''}). See you soon!`;
+  const tableBit = booking.table ? `, Table ${booking.table.label}` : '';
+  const msg = `Hi ${booking.customerName}! Your booking (${booking.code}) at Good Vibes Cafe, Bogadi Main Road, Mysuru is ${booking.status} for ${booking.date} at ${booking.timeSlot} (${booking.guestCount} guests${booking.space ? `, ${booking.space.name}` : ''}${tableBit}). See you soon!`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -161,6 +162,13 @@ export default function App() {
   const [spaceSlugTouched, setSpaceSlugTouched] = useState(false);
   const [savingSpace, setSavingSpace] = useState(false);
 
+  // Tables under a space
+  const [tablesSpaceId, setTablesSpaceId] = useState('');
+  const [editingTableId, setEditingTableId] = useState(null);
+  const [tableLabel, setTableLabel] = useState('');
+  const [tableSeats, setTableSeats] = useState(4);
+  const [savingTable, setSavingTable] = useState(false);
+
   // New offer form
   const [offerCode, setOfferCode] = useState('');
   const [offerTitle, setOfferTitle] = useState('');
@@ -202,6 +210,9 @@ export default function App() {
       if (!blockSpaceId || !nextSpaces.some((sp) => sp.id === blockSpaceId)) {
         setBlockSpaceId(nextSpaces[0]?.id || '');
       }
+      if (!tablesSpaceId || !nextSpaces.some((sp) => sp.id === tablesSpaceId)) {
+        setTablesSpaceId(nextSpaces[0]?.id || '');
+      }
       setBlockedSlots(blocksRes.blockedSlots || []);
       setOffers(offersRes.offers || []);
     } catch (err) {
@@ -210,7 +221,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, typeFilter, dateFilter, search, blockSpaceId]);
+  }, [statusFilter, typeFilter, dateFilter, search, blockSpaceId, tablesSpaceId]);
 
   useEffect(() => {
     if (admin) {
@@ -317,18 +328,86 @@ export default function App() {
 
   const handleDeleteSpace = async (space) => {
     const ok = window.confirm(
-      `Delete "${space.name}"?\n\nExisting bookings keep their history but lose this space assignment. Any blocked slots for this space are removed.`,
+      `Delete "${space.name}"?\n\nExisting bookings keep their history but lose this space assignment. Tables and blocked slots for this space are removed.`,
     );
     if (!ok) return;
     try {
       await adminApi.deleteSpace(space.id);
       if (editingSpaceId === space.id) resetSpaceForm();
       if (blockSpaceId === space.id) setBlockSpaceId('');
+      if (tablesSpaceId === space.id) {
+        setTablesSpaceId('');
+        resetTableForm();
+      }
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete space');
     }
   };
+
+  const resetTableForm = () => {
+    setEditingTableId(null);
+    setTableLabel('');
+    setTableSeats(4);
+  };
+
+  const startEditTable = (table) => {
+    setEditingTableId(table.id);
+    setTablesSpaceId(table.spaceId);
+    setTableLabel(table.label || '');
+    setTableSeats(table.seats ?? 4);
+  };
+
+  const handleSaveTable = async (e) => {
+    e.preventDefault();
+    if (!tablesSpaceId) {
+      setError('Select a space before adding a table');
+      return;
+    }
+    setSavingTable(true);
+    setError('');
+    try {
+      const payload = {
+        label: tableLabel.trim(),
+        seats: Number(tableSeats) || 1,
+      };
+      if (editingTableId) {
+        await adminApi.updateTable(editingTableId, payload);
+      } else {
+        await adminApi.createTable({
+          spaceId: tablesSpaceId,
+          ...payload,
+          active: true,
+        });
+      }
+      resetTableForm();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save table');
+    } finally {
+      setSavingTable(false);
+    }
+  };
+
+  const handleDeleteTable = async (table) => {
+    const ok = window.confirm(
+      `Delete table "${table.label}"?\n\nExisting bookings keep their history but lose this table assignment.`,
+    );
+    if (!ok) return;
+    try {
+      await adminApi.deleteTable(table.id);
+      if (editingTableId === table.id) resetTableForm();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete table');
+    }
+  };
+
+  const tablesForSpace = (spaceId) =>
+    (spaces.find((sp) => sp.id === spaceId)?.tables || []).slice().sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return String(a.label).localeCompare(String(b.label));
+    });
 
   const handleCreateOffer = async (e) => {
     e.preventDefault();
@@ -535,6 +614,7 @@ export default function App() {
                       </div>
                       <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
                         {b.date} · {b.timeSlot} · {b.guestCount} guests
+                        {b.table?.label ? ` · ${b.table.label}` : ''}
                       </div>
                     </div>
 
@@ -553,13 +633,38 @@ export default function App() {
                           style={{ padding: '0.2rem 0.45rem', marginLeft: '0.25rem' }}
                           value={b.spaceId || ''}
                           onChange={(e) =>
-                            updateBooking(b.id, { spaceId: e.target.value || null })
+                            updateBooking(b.id, {
+                              spaceId: e.target.value || null,
+                              tableId: null,
+                            })
                           }
                         >
                           <option value="">Unassigned</option>
                           {spaces.map((sp) => (
                             <option key={sp.id} value={sp.id}>
                               {sp.name}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                      <span>
+                        <strong>Table:</strong>{' '}
+                        <select
+                          className="select"
+                          style={{ padding: '0.2rem 0.45rem', marginLeft: '0.25rem' }}
+                          value={b.tableId || ''}
+                          disabled={!b.spaceId}
+                          onChange={(e) =>
+                            updateBooking(b.id, { tableId: e.target.value || null })
+                          }
+                        >
+                          <option value="">
+                            {b.type === 'TABLE' ? 'Unassigned table' : 'Whole space / N/A'}
+                          </option>
+                          {tablesForSpace(b.spaceId).map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label} ({t.seats} seats)
+                              {t.active === false ? ' · inactive' : ''}
                             </option>
                           ))}
                         </select>
@@ -755,7 +860,7 @@ export default function App() {
                               {sp.name}
                             </strong>
                             <div style={{ fontSize: '0.8rem', color: '#6c5f52', marginTop: '0.15rem' }}>
-                              {sp.slug} · Capacity {sp.capacity}
+                              {sp.slug} · Capacity {sp.capacity} · {(sp.tables || []).length} tables
                               {sp.active === false ? ' · Inactive' : ''}
                             </div>
                           </div>
@@ -778,8 +883,134 @@ export default function App() {
                           </button>
                           <button
                             type="button"
+                            className="btn btn-bamboo"
+                            onClick={() => {
+                              setTablesSpaceId(sp.id);
+                              resetTableForm();
+                            }}
+                          >
+                            Manage Tables
+                          </button>
+                          <button
+                            type="button"
                             className="btn btn-danger"
                             onClick={() => handleDeleteSpace(sp)}
+                          >
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="split-2">
+              <div className="panel">
+                <h2 className="serif" style={{ marginTop: 0 }}>
+                  {editingTableId ? 'Edit Table' : 'Add Table to Space'}
+                </h2>
+                <p style={{ fontSize: '0.88rem', color: '#6c5f52' }}>
+                  Tables belong to one space. Table bookings reserve a specific table; celebration /
+                  event bookings can still reserve the whole space.
+                </p>
+                <form onSubmit={handleSaveTable} style={{ display: 'grid', gap: '0.75rem' }}>
+                  <select
+                    className="select"
+                    value={tablesSpaceId}
+                    onChange={(e) => {
+                      setTablesSpaceId(e.target.value);
+                      if (editingTableId) resetTableForm();
+                    }}
+                    required
+                    disabled={Boolean(editingTableId)}
+                  >
+                    {spaces.length === 0 && <option value="">No spaces available</option>}
+                    {spaces.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '0.65rem' }}>
+                    <input
+                      className="input"
+                      placeholder="Table label (e.g. T1, Window Booth)"
+                      value={tableLabel}
+                      onChange={(e) => setTableLabel(e.target.value)}
+                      required
+                    />
+                    <input
+                      className="input"
+                      type="number"
+                      min="1"
+                      max="80"
+                      placeholder="Seats"
+                      value={tableSeats}
+                      onChange={(e) => setTableSeats(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem' }}>
+                    <button type="submit" className="btn btn-dark" disabled={savingTable || !spaces.length}>
+                      {savingTable
+                        ? 'Saving...'
+                        : editingTableId
+                          ? 'Save Table Changes'
+                          : 'Add Table'}
+                    </button>
+                    {editingTableId && (
+                      <button type="button" className="btn btn-outline" onClick={resetTableForm}>
+                        <X size={14} /> Cancel Edit
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+
+              <div className="panel">
+                <h2 className="serif" style={{ marginTop: 0 }}>
+                  Tables in{' '}
+                  {spaces.find((sp) => sp.id === tablesSpaceId)?.name || 'Selected Space'} (
+                  {tablesForSpace(tablesSpaceId).length})
+                </h2>
+                {tablesForSpace(tablesSpaceId).length === 0 ? (
+                  <p style={{ color: '#6c5f52' }}>
+                    No tables yet for this space. Add T1, T2, window booths, etc. on the left.
+                  </p>
+                ) : (
+                  <div className="booking-list">
+                    {tablesForSpace(tablesSpaceId).map((table) => (
+                      <div
+                        key={table.id}
+                        className="booking-item"
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.75rem',
+                        }}
+                      >
+                        <div>
+                          <strong>{table.label}</strong>
+                          <div style={{ fontSize: '0.85rem', color: '#6c5f52' }}>
+                            {table.seats} seats
+                            {table.active === false ? ' · Inactive' : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            onClick={() => startEditTable(table)}
+                          >
+                            <Pencil size={14} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={() => handleDeleteTable(table)}
                           >
                             <Trash2 size={14} /> Delete
                           </button>

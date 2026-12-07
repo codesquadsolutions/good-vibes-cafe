@@ -53,6 +53,38 @@ export const TIME_SLOTS = [
   '21:00',
 ];
 
+/** Default dining tables per space slug (only seeded when that space has zero tables). */
+export const DEFAULT_TABLES_BY_SPACE: Record<string, Array<{ label: string; seats: number }>> = {
+  'yellow-hall': [
+    { label: 'T1', seats: 2 },
+    { label: 'T2', seats: 4 },
+    { label: 'T3', seats: 4 },
+    { label: 'T4', seats: 4 },
+    { label: 'T5', seats: 6 },
+  ],
+  'brick-terrace': [
+    { label: 'T1', seats: 4 },
+    { label: 'T2', seats: 4 },
+    { label: 'T3', seats: 4 },
+    { label: 'T4', seats: 4 },
+    { label: 'T5', seats: 6 },
+    { label: 'T6', seats: 6 },
+    { label: 'T7', seats: 8 },
+    { label: 'T8', seats: 8 },
+  ],
+  courtyard: [
+    { label: 'T1', seats: 2 },
+    { label: 'T2', seats: 4 },
+    { label: 'T3', seats: 4 },
+    { label: 'T4', seats: 6 },
+  ],
+  'celebration-room': [
+    { label: 'Long Table A', seats: 12 },
+    { label: 'Long Table B', seats: 12 },
+    { label: 'Kids Corner', seats: 6 },
+  ],
+};
+
 export async function ensureDefaultData() {
   for (const space of DEFAULT_SPACES) {
     // Only seed missing spaces — never overwrite admin edits on restart.
@@ -60,6 +92,24 @@ export async function ensureDefaultData() {
       where: { slug: space.slug },
       update: {},
       create: space,
+    });
+  }
+
+  // Seed default tables once per space (skip spaces that already have any tables).
+  const spaces = await prisma.space.findMany({
+    select: { id: true, slug: true, _count: { select: { tables: true } } },
+  });
+  for (const space of spaces) {
+    const defaults = DEFAULT_TABLES_BY_SPACE[space.slug];
+    if (!defaults || space._count.tables > 0) continue;
+    await prisma.cafeTable.createMany({
+      data: defaults.map((table, index) => ({
+        spaceId: space.id,
+        label: table.label,
+        seats: table.seats,
+        sortOrder: index + 1,
+        active: true,
+      })),
     });
   }
 

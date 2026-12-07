@@ -26,9 +26,11 @@ function getTodayIST() {
 export default function BookingSection({ preset }) {
   const [offer, setOffer] = useState(DEFAULT_OFFER);
   const [copied, setCopied] = useState(false);
+  const [spaces, setSpaces] = useState(SPACES);
 
   const [type, setType] = useState('TABLE');
   const [spaceSlug, setSpaceSlug] = useState('brick-terrace');
+  const [tableId, setTableId] = useState('');
   const [date, setDate] = useState(getTodayIST);
   const [timeSlot, setTimeSlot] = useState('19:00');
   const [guestCount, setGuestCount] = useState(4);
@@ -42,6 +44,11 @@ export default function BookingSection({ preset }) {
   const [error, setError] = useState('');
   const [confirmed, setConfirmed] = useState(null);
 
+  const selectedSpace = spaces.find((s) => s.slug === spaceSlug);
+  const spaceTables = selectedSpace?.tables || [];
+  const isTableBooking = type === 'TABLE';
+  const slotTables = availability[timeSlot]?.availableTables || [];
+
   useEffect(() => {
     api
       .getActiveOffer()
@@ -50,6 +57,17 @@ export default function BookingSection({ preset }) {
       })
       .catch(() => {
         // fallback to DEFAULT_OFFER if API is offline in preview
+      });
+
+    api
+      .getSpaces()
+      .then((res) => {
+        if (Array.isArray(res?.spaces) && res.spaces.length > 0) {
+          setSpaces(res.spaces);
+        }
+      })
+      .catch(() => {
+        // keep static SPACES fallback
       });
   }, []);
 
@@ -60,13 +78,14 @@ export default function BookingSection({ preset }) {
     if (Array.isArray(preset.addons)) setAddons(preset.addons);
     if (preset.occasionNotes) setOccasionNotes(preset.occasionNotes);
     if (preset.type === 'CELEBRATION' && guestCount < 6) setGuestCount(10);
+    setTableId('');
     setConfirmed(null);
   }, [preset]);
 
   useEffect(() => {
     let active = true;
     api
-      .getAvailability(date, spaceSlug)
+      .getAvailability(date, spaceSlug, guestCount, type)
       .then((res) => {
         if (!active || !Array.isArray(res?.slots)) return;
         const map = {};
@@ -81,7 +100,11 @@ export default function BookingSection({ preset }) {
     return () => {
       active = false;
     };
-  }, [date, spaceSlug]);
+  }, [date, spaceSlug, guestCount, type]);
+
+  useEffect(() => {
+    setTableId('');
+  }, [spaceSlug, type, date, timeSlot, guestCount]);
 
   const toggleAddon = (label) => {
     setAddons((prev) =>
@@ -112,6 +135,7 @@ export default function BookingSection({ preset }) {
       const res = await api.createBooking({
         type,
         spaceSlug,
+        tableId: isTableBooking && tableId ? tableId : null,
         date,
         timeSlot,
         guestCount: Number(guestCount),
@@ -127,6 +151,7 @@ export default function BookingSection({ preset }) {
       trackEvent('BookingConfirmed', {
         booking_type: type,
         space: spaceSlug,
+        table: res.booking?.table?.label || null,
         guests: Number(guestCount),
       });
     } catch (err) {
@@ -142,8 +167,9 @@ export default function BookingSection({ preset }) {
 
   const buildWhatsAppLink = (booking) => {
     const spaceName =
-      booking.space?.name || SPACES.find((s) => s.slug === spaceSlug)?.name || 'Good Vibes Cafe';
-    const text = `Hi Good Vibes Cafe! My booking code is ${booking.code}. Type: ${booking.type}, Space: ${spaceName}, Date: ${booking.date} at ${booking.timeSlot}, Guests: ${booking.guestCount}, Name: ${booking.customerName}.`;
+      booking.space?.name || spaces.find((s) => s.slug === spaceSlug)?.name || 'Good Vibes Cafe';
+    const tableBit = booking.table?.label ? `, Table: ${booking.table.label}` : '';
+    const text = `Hi Good Vibes Cafe! My booking code is ${booking.code}. Type: ${booking.type}, Space: ${spaceName}${tableBit}, Date: ${booking.date} at ${booking.timeSlot}, Guests: ${booking.guestCount}, Name: ${booking.customerName}.`;
     return `https://wa.me/${CAFE_INFO.whatsappNumber}?text=${encodeURIComponent(text)}`;
   };
 
@@ -203,8 +229,9 @@ export default function BookingSection({ preset }) {
                 <div className="booking-code-pill">{confirmed.code}</div>
                 <p className="booking-card-sub">
                   <strong>{confirmed.type}</strong> ·{' '}
-                  {confirmed.space?.name || 'Preferred Cafe Zone'} · {confirmed.date} at{' '}
-                  {confirmed.timeSlot} · {confirmed.guestCount} guests
+                  {confirmed.space?.name || 'Preferred Cafe Zone'}
+                  {confirmed.table?.label ? ` · Table ${confirmed.table.label}` : ''} ·{' '}
+                  {confirmed.date} at {confirmed.timeSlot} · {confirmed.guestCount} guests
                 </p>
                 <p style={{ fontSize: '0.92rem', lineHeight: 1.6, marginBottom: '1.3rem' }}>
                   Our manager has received your request on the live dashboard and will confirm on{' '}
@@ -263,13 +290,38 @@ export default function BookingSection({ preset }) {
                       value={spaceSlug}
                       onChange={(e) => setSpaceSlug(e.target.value)}
                     >
-                      {SPACES.map((s) => (
+                      {spaces.map((s) => (
                         <option key={s.slug} value={s.slug}>
-                          {s.name} ({s.capacity})
+                          {s.name} ({s.capacity}
+                          {Array.isArray(s.tables) && s.tables.length
+                            ? ` · ${s.tables.length} tables`
+                            : ''}
+                          )
                         </option>
                       ))}
                     </select>
                   </div>
+
+                  {isTableBooking && spaceTables.length > 0 && (
+                    <div className="span-2">
+                      <label className="form-label" htmlFor="booking-table">
+                        Table (optional — we auto-assign if empty)
+                      </label>
+                      <select
+                        id="booking-table"
+                        className="field-select"
+                        value={tableId}
+                        onChange={(e) => setTableId(e.target.value)}
+                      >
+                        <option value="">Auto-assign best fit</option>
+                        {(slotTables.length > 0 ? slotTables : spaceTables).map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label} · {t.seats} seats
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div>
                     <label className="form-label" htmlFor="booking-guests">

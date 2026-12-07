@@ -14,9 +14,11 @@ async function request(path, options = {}) {
 
 export const api = {
   getSpaces: () => request('/api/spaces'),
-  getAvailability: (date, spaceSlug) => {
+  getAvailability: (date, spaceSlug, guestCount, type) => {
     const q = new URLSearchParams({ date });
     if (spaceSlug) q.set('spaceSlug', spaceSlug);
+    if (guestCount) q.set('guestCount', String(guestCount));
+    if (type) q.set('type', type);
     return request(`/api/availability?${q.toString()}`);
   },
   getActiveOffer: () => request('/api/offers/active'),

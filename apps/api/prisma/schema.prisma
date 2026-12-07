@@ -47,10 +47,28 @@ model Space {
   active            Boolean       @default(true)
   createdAt         DateTime      @default(now()) @map("created_at")
   updatedAt         DateTime      @updatedAt @map("updated_at")
+  tables            CafeTable[]
   bookings          Booking[]
   blockedSlots      BlockedSlot[]
 
   @@map("spaces")
+}
+
+model CafeTable {
+  id        String    @id @default(uuid())
+  spaceId   String    @map("space_id")
+  space     Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  label     String
+  seats     Int
+  sortOrder Int       @default(0) @map("sort_order")
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  bookings  Booking[]
+
+  @@unique([spaceId, label])
+  @@index([spaceId, active])
+  @@map("cafe_tables")
 }
 
 model Booking {
@@ -60,6 +78,8 @@ model Booking {
   status        BookingStatus @default(PENDING)
   spaceId       String?       @map("space_id")
   space         Space?        @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  tableId       String?       @map("table_id")
+  table         CafeTable?    @relation(fields: [tableId], references: [id], onDelete: SetNull)
   date          String        // YYYY-MM-DD (local cafe date, IST)
   timeSlot      String        @map("time_slot") // e.g. "19:00"
   guestCount    Int           @map("guest_count")
@@ -76,6 +96,7 @@ model Booking {
 
   @@index([date, status])
   @@index([spaceId, date])
+  @@index([tableId, date, timeSlot])
   @@map("bookings")
 }
 
