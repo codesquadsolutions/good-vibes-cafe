@@ -107,6 +107,38 @@ const offerSchema = z.object({
   active: z.boolean().optional().default(true),
 });
 
+const createMenuCategorySchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  slug: slugSchema.optional(),
+  note: z.string().trim().max(300).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
+  active: z.boolean().optional().default(true),
+});
+
+const updateMenuCategorySchema = createMenuCategorySchema.partial();
+
+const menuPriceSchema = z
+  .union([z.coerce.number().int().min(0).max(99999), z.null()])
+  .optional();
+
+const createMenuItemSchema = z.object({
+  categoryId: z.string().uuid(),
+  name: z.string().trim().min(1).max(140),
+  price: menuPriceSchema,
+  note: z.string().trim().max(300).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
+  active: z.boolean().optional().default(true),
+});
+
+const updateMenuItemSchema = z.object({
+  categoryId: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(140).optional(),
+  price: menuPriceSchema,
+  note: z.string().trim().max(300).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  active: z.boolean().optional(),
+});
+
 router.post('/login', async (req, res, next) => {
   try {
     const { email, password } = loginSchema.parse(req.body);
@@ -143,9 +175,41 @@ router.get('/me', (req: AuthedRequest, res) => {
   res.json({ admin: req.admin });
 });
 
+function cafeDateParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    weekday: get('weekday'),
+  };
+}
+
+function addDaysIso(isoDate: string, days: number) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function startOfWeekMonday(isoDate: string) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0 Sun .. 6 Sat
+  const diff = day === 0 ? -6 : 1 - day;
+  return addDaysIso(isoDate, diff);
+}
+
 router.get('/stats', async (_req, res, next) => {
   try {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = cafeDateParts().date;
+    const weekStart = startOfWeekMonday(today);
+    const weekDays = Array.from({ length: 7 }, (_, i) => addDaysIso(weekStart, i));
+    const weekEnd = weekDays[6];
 
     const [
       totalBookings,
@@ -155,6 +219,11 @@ router.get('/stats', async (_req, res, next) => {
       byTypeRaw,
       byUtmRaw,
       offers,
+      weekBookings,
+      seatedToday,
+      completedToday,
+      confirmedToday,
+      activeTableCount,
     ] = await Promise.all([
       prisma.booking.count(),
       prisma.booking.count({ where: { status: 'PENDING' } }),
@@ -176,9 +245,79 @@ router.get('/stats', async (_req, res, next) => {
         _count: { _all: true },
       }),
       prisma.offer.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.booking.findMany({
+        where: {
+          date: { gte: weekStart, lte: weekEnd },
+          status: { not: 'CANCELLED' },
+        },
+        select: {
+          id: true,
+          code: true,
+          type: true,
+          status: true,
+          date: true,
+          timeSlot: true,
+          guestCount: true,
+          customerName: true,
+          spaceId: true,
+          tableId: true,
+          space: { select: { id: true, name: true } },
+          table: { select: { id: true, label: true } },
+        },
+        orderBy: [{ date: 'asc' }, { timeSlot: 'asc' }],
+      }),
+      prisma.booking.findMany({
+        where: { date: today, status: 'SEATED' },
+        select: { id: true, tableId: true, guestCount: true },
+      }),
+      prisma.booking.count({
+        where: { date: today, status: 'COMPLETED' },
+      }),
+      prisma.booking.count({
+        where: { date: today, status: 'CONFIRMED' },
+      }),
+      prisma.cafeTable.count({ where: { active: true } }),
     ]);
 
     const totalRedemptions = offers.reduce((sum, o) => sum + o.redemptionCount, 0);
+
+    const weekTablesBooked = weekBookings.filter((b) => b.type === 'TABLE').length;
+    const weekSpacesBooked = weekBookings.filter((b) =>
+      ['CELEBRATION', 'MEETING', 'EVENT'].includes(b.type),
+    ).length;
+    const weekGuests = weekBookings.reduce((sum, b) => sum + b.guestCount, 0);
+    const weekTotal = weekBookings.length;
+
+    const activeTables = new Set(
+      seatedToday.map((b) => b.tableId).filter((id): id is string => Boolean(id)),
+    ).size;
+    const guestsOnFloor = seatedToday.reduce((sum, b) => sum + b.guestCount, 0);
+    const floorOccupancyPct =
+      activeTableCount > 0 ? Math.min(100, Math.round((activeTables / activeTableCount) * 100)) : 0;
+
+    const calendar = weekDays.map((date) => {
+      const dayBookings = weekBookings.filter((b) => b.date === date);
+      return {
+        date,
+        weekday: cafeDateParts(new Date(`${date}T12:00:00+05:30`)).weekday,
+        count: dayBookings.length,
+        tables: dayBookings.filter((b) => b.type === 'TABLE').length,
+        spaces: dayBookings.filter((b) =>
+          ['CELEBRATION', 'MEETING', 'EVENT'].includes(b.type),
+        ).length,
+        bookings: dayBookings.slice(0, 8).map((b) => ({
+          id: b.id,
+          code: b.code,
+          type: b.type,
+          status: b.status,
+          timeSlot: b.timeSlot,
+          guestCount: b.guestCount,
+          customerName: b.customerName,
+          spaceName: b.space?.name || null,
+          tableLabel: b.table?.label || null,
+        })),
+      };
+    });
 
     res.json({
       today,
@@ -192,6 +331,24 @@ router.get('/stats', async (_req, res, next) => {
         source: row.utmSource || 'direct',
         count: row._count._all,
       })),
+      week: {
+        start: weekStart,
+        end: weekEnd,
+        tablesBooked: weekTablesBooked,
+        spacesBooked: weekSpacesBooked,
+        guests: weekGuests,
+        total: weekTotal,
+      },
+      floor: {
+        activeTables,
+        completedTables: completedToday,
+        pendingCount,
+        confirmedToday,
+        guestsOnFloor,
+        activeTableCount,
+        occupancyPct: floorOccupancyPct,
+      },
+      calendar,
     });
   } catch (err) {
     next(err);
@@ -704,6 +861,187 @@ router.post('/offers/:id/redeem', async (req, res, next) => {
       data: { redemptionCount: { increment: 1 } },
     });
     res.json({ offer });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/menu/categories', async (_req, res, next) => {
+  try {
+    const categories = await prisma.menuCategory.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: {
+        items: {
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        },
+      },
+    });
+    res.json({ categories });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/menu/categories', async (req, res, next) => {
+  try {
+    const data = createMenuCategorySchema.parse(req.body);
+    const slug = data.slug || slugifyName(data.name);
+    if (!slug) {
+      return res.status(400).json({ error: 'Could not generate a slug from the category name' });
+    }
+
+    const existing = await prisma.menuCategory.findUnique({ where: { slug } });
+    if (existing) {
+      return res.status(409).json({ error: `A category with slug "${slug}" already exists` });
+    }
+
+    const maxSort = await prisma.menuCategory.aggregate({ _max: { sortOrder: true } });
+    const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+
+    const category = await prisma.menuCategory.create({
+      data: {
+        name: data.name,
+        slug,
+        note: data.note ?? null,
+        sortOrder,
+        active: data.active ?? true,
+      },
+      include: { items: true },
+    });
+    res.status(201).json({ category });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/menu/categories/:id', async (req, res, next) => {
+  try {
+    const data = updateMenuCategorySchema.parse(req.body);
+
+    if (data.slug) {
+      const clash = await prisma.menuCategory.findFirst({
+        where: { slug: data.slug, id: { not: req.params.id } },
+      });
+      if (clash) {
+        return res.status(409).json({ error: `A category with slug "${data.slug}" already exists` });
+      }
+    }
+
+    const category = await prisma.menuCategory.update({
+      where: { id: req.params.id },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.slug !== undefined ? { slug: data.slug } : {}),
+        ...(data.note !== undefined ? { note: data.note } : {}),
+        ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+        ...(data.active !== undefined ? { active: data.active } : {}),
+      },
+      include: {
+        items: {
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        },
+      },
+    });
+    res.json({ category });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/menu/categories/:id', async (req, res, next) => {
+  try {
+    const category = await prisma.menuCategory.findUnique({
+      where: { id: req.params.id },
+      include: { _count: { select: { items: true } } },
+    });
+    if (!category) {
+      return res.status(404).json({ error: 'Menu category not found' });
+    }
+
+    await prisma.menuCategory.delete({ where: { id: req.params.id } });
+    res.json({ ok: true, deletedItems: category._count.items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/menu/items', async (req, res, next) => {
+  try {
+    const data = createMenuItemSchema.parse(req.body);
+    const category = await prisma.menuCategory.findUnique({ where: { id: data.categoryId } });
+    if (!category) {
+      return res.status(404).json({ error: 'Menu category not found' });
+    }
+
+    const maxSort = await prisma.menuItem.aggregate({
+      where: { categoryId: data.categoryId },
+      _max: { sortOrder: true },
+    });
+    const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+
+    const item = await prisma.menuItem.create({
+      data: {
+        categoryId: data.categoryId,
+        name: data.name,
+        price: data.price ?? null,
+        note: data.note ?? null,
+        sortOrder,
+        active: data.active ?? true,
+      },
+      include: {
+        category: { select: { id: true, name: true, slug: true } },
+      },
+    });
+    res.status(201).json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/menu/items/:id', async (req, res, next) => {
+  try {
+    const data = updateMenuItemSchema.parse(req.body);
+    const existing = await prisma.menuItem.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Menu item not found' });
+    }
+
+    if (data.categoryId) {
+      const category = await prisma.menuCategory.findUnique({ where: { id: data.categoryId } });
+      if (!category) {
+        return res.status(404).json({ error: 'Menu category not found' });
+      }
+    }
+
+    const item = await prisma.menuItem.update({
+      where: { id: req.params.id },
+      data: {
+        ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.price !== undefined ? { price: data.price } : {}),
+        ...(data.note !== undefined ? { note: data.note } : {}),
+        ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+        ...(data.active !== undefined ? { active: data.active } : {}),
+      },
+      include: {
+        category: { select: { id: true, name: true, slug: true } },
+      },
+    });
+    res.json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/menu/items/:id', async (req, res, next) => {
+  try {
+    const existing = await prisma.menuItem.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Menu item not found' });
+    }
+
+    await prisma.menuItem.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

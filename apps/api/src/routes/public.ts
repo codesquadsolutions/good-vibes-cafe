@@ -52,6 +52,36 @@ router.get('/spaces', async (_req, res, next) => {
   }
 });
 
+router.get('/menu', async (_req, res, next) => {
+  try {
+    const categories = await prisma.menuCategory.findMany({
+      where: { active: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        note: true,
+        sortOrder: true,
+        items: {
+          where: { active: true },
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+          select: {
+            id: true,
+            name: true,
+            price: true,
+            note: true,
+            sortOrder: true,
+          },
+        },
+      },
+    });
+    res.json({ categories });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/availability', async (req, res, next) => {
   try {
     const date = String(req.query.date || '').trim();

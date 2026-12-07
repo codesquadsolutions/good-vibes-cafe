@@ -1,21 +1,121 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Building2,
+  Camera,
   CheckCircle2,
+  ChevronLeft,
   ClipboardList,
   Clock3,
   LayoutDashboard,
   LogOut,
+  Menu,
   MessageCircle,
+  Pause,
   Pencil,
+  Play,
   Plus,
-  RefreshCw,
+  Search,
   Table2,
   Tag,
   Trash2,
+  UserRound,
+  Users,
+  Utensils,
   X,
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
+
+const PROFILE_STORAGE_PREFIX = 'gv_admin_profile_';
+
+function profileStorageKey(adminId) {
+  return `${PROFILE_STORAGE_PREFIX}${adminId || 'guest'}`;
+}
+
+function loadStoredProfile(adminId) {
+  try {
+    const raw = localStorage.getItem(profileStorageKey(adminId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredProfile(adminId, profile) {
+  localStorage.setItem(profileStorageKey(adminId), JSON.stringify(profile));
+}
+
+function mergeAdminProfile(admin) {
+  if (!admin) return null;
+  const stored = loadStoredProfile(admin.id);
+  return {
+    ...admin,
+    name: stored?.name?.trim() || admin.name,
+    phone: stored?.phone || '',
+    title: stored?.title || 'Cafe Manager',
+    avatarUrl: stored?.avatarUrl || '',
+  };
+}
+
+function initialsFromName(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!parts.length) return 'GV';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function readImageAsDataUrl(file, maxSize = 512) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      reject(new Error('Please choose an image file'));
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      reject(new Error('Image must be under 8MB'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image'));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function ProfileAvatar({ admin, size = 'md', className = '' }) {
+  const initials = initialsFromName(admin?.name);
+  if (admin?.avatarUrl) {
+    return (
+      <span className={`profile-avatar ${size} ${className}`.trim()}>
+        <img src={admin.avatarUrl} alt="" />
+      </span>
+    );
+  }
+  return (
+    <span className={`profile-avatar ${size} fallback ${className}`.trim()} aria-hidden="true">
+      {initials}
+    </span>
+  );
+}
 
 const STATUSES = ['ALL', 'PENDING', 'CONFIRMED', 'SEATED', 'COMPLETED', 'CANCELLED'];
 const TYPES = ['ALL', 'TABLE', 'CELEBRATION', 'MEETING', 'EVENT'];
@@ -57,6 +157,28 @@ const EMPTY_SPACE_FORM = {
   active: true,
 };
 
+const EMPTY_MENU_CATEGORY_FORM = {
+  name: '',
+  slug: '',
+  note: '',
+  sortOrder: 0,
+  active: true,
+};
+
+const EMPTY_MENU_ITEM_FORM = {
+  categoryId: '',
+  name: '',
+  price: '',
+  note: '',
+  sortOrder: 0,
+  active: true,
+};
+
+function formatMenuPrice(price) {
+  if (price === null || price === undefined || price === '') return 'On display';
+  return `₹${price}`;
+}
+
 function slugifyName(name) {
   return name
     .toLowerCase()
@@ -93,6 +215,98 @@ function prefersReducedMotion() {
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
+}
+
+const DOCK_MAG_RADIUS = 150;
+const DOCK_MAG_GAP = 22;
+
+function useDockMagnify(enabled, railRef) {
+  const stateRef = useRef({ y: null, m: new Map(), t: 0, raf: 0 });
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!enabled || !rail || prefersReducedMotion()) {
+      rail?.querySelectorAll('[data-dock]').forEach((el) => {
+        el.style.removeProperty('--m');
+        el.style.removeProperty('--g');
+      });
+      return undefined;
+    }
+
+    const state = stateRef.current;
+
+    const tick = (now) => {
+      const items = [...rail.querySelectorAll('[data-dock]')].filter((el) => el.offsetParent);
+      const rects = items.map((el) => el.getBoundingClientRect());
+      const gaps = items.map((el) => ((state.m.get(el) ?? 1) - 1) * DOCK_MAG_GAP);
+      let shift = 0;
+      let animating = false;
+
+      const dt = state.t ? Math.min(64, now - state.t) : 16.7;
+      state.t = now;
+      const lerp = 1 - 0.88 ** (dt / 16.7);
+
+      items.forEach((el, i) => {
+        const center = rects[i].top + rects[i].height / 2 - shift - gaps[i] / 2;
+        shift += gaps[i];
+        const dist = state.y === null ? Infinity : Math.abs(state.y - center);
+        const target =
+          1 + 0.5 * (dist < DOCK_MAG_RADIUS ? (Math.cos((Math.PI * dist) / DOCK_MAG_RADIUS) + 1) / 2 : 0);
+        const cur = state.m.get(el) ?? 1;
+        let next = cur + (target - cur) * lerp;
+        if (Math.abs(target - next) < 0.002) next = target;
+        else animating = true;
+        state.m.set(el, next);
+      });
+
+      items.forEach((el) => {
+        const scale = state.m.get(el) ?? 1;
+        if (scale === 1) {
+          el.style.removeProperty('--m');
+          el.style.removeProperty('--g');
+        } else {
+          el.style.setProperty('--m', scale.toFixed(4));
+          el.style.setProperty('--g', `${((scale - 1) * DOCK_MAG_GAP).toFixed(2)}px`);
+        }
+      });
+
+      if (animating || state.y !== null) {
+        state.raf = requestAnimationFrame(tick);
+      } else {
+        state.t = 0;
+        state.m.clear();
+        state.raf = 0;
+      }
+    };
+
+    const kick = () => {
+      if (!state.raf) state.raf = requestAnimationFrame(tick);
+    };
+
+    const onMove = (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
+      state.y = e.clientY;
+      kick();
+    };
+
+    const onLeave = () => {
+      state.y = null;
+      kick();
+    };
+
+    rail.addEventListener('pointermove', onMove);
+    rail.addEventListener('pointerleave', onLeave);
+    return () => {
+      rail.removeEventListener('pointermove', onMove);
+      rail.removeEventListener('pointerleave', onLeave);
+      cancelAnimationFrame(state.raf);
+      state.raf = 0;
+      rail.querySelectorAll('[data-dock]').forEach((el) => {
+        el.style.removeProperty('--m');
+        el.style.removeProperty('--g');
+      });
+    };
+  }, [enabled, railRef]);
 }
 
 function RoomBackdrop() {
@@ -217,7 +431,7 @@ function LoginScreen({ onSuccess }) {
     try {
       const res = await adminApi.login(email, password);
       setToken(res.token);
-      onSuccess(res.admin);
+      onSuccess(mergeAdminProfile(res.admin));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
@@ -285,12 +499,14 @@ export default function App() {
   const [admin, setAdmin] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [tab, setTab] = useState('dashboard');
+  const [calendarDay, setCalendarDay] = useState('');
 
   const [stats, setStats] = useState(null);
   const [bookings, setBookings] = useState([]);
   const [spaces, setSpaces] = useState([]);
   const [tables, setTables] = useState([]);
   const [offers, setOffers] = useState([]);
+  const [menuCategories, setMenuCategories] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -323,6 +539,37 @@ export default function App() {
   const [bookingForm, setBookingForm] = useState(EMPTY_BOOKING_FORM);
   const [savingBooking, setSavingBooking] = useState(false);
   const [showTableForm, setShowTableForm] = useState(false);
+  const [spaceSearch, setSpaceSearch] = useState('');
+  const [tableSearch, setTableSearch] = useState('');
+  const [menuSearch, setMenuSearch] = useState('');
+  const [selectedMenuCategoryId, setSelectedMenuCategoryId] = useState('');
+  const [showMenuCategoryForm, setShowMenuCategoryForm] = useState(false);
+  const [editingMenuCategoryId, setEditingMenuCategoryId] = useState(null);
+  const [menuCategoryForm, setMenuCategoryForm] = useState(EMPTY_MENU_CATEGORY_FORM);
+  const [menuCategorySlugTouched, setMenuCategorySlugTouched] = useState(false);
+  const [savingMenuCategory, setSavingMenuCategory] = useState(false);
+  const [showMenuItemForm, setShowMenuItemForm] = useState(false);
+  const [editingMenuItemId, setEditingMenuItemId] = useState(null);
+  const [menuItemForm, setMenuItemForm] = useState(EMPTY_MENU_ITEM_FORM);
+  const [savingMenuItem, setSavingMenuItem] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    name: '',
+    phone: '',
+    title: 'Cafe Manager',
+    avatarUrl: '',
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const avatarInputRef = useRef(null);
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 980px)').matches,
+  );
+  const [railOpen, setRailOpen] = useState(
+    () => !(typeof window !== 'undefined' && window.matchMedia('(max-width: 980px)').matches),
+  );
+  const dockRef = useRef(null);
+
+  useDockMagnify(!railOpen && !isMobile, dockRef);
 
   useEffect(() => {
     if (!getToken()) {
@@ -331,22 +578,59 @@ export default function App() {
     }
     adminApi
       .me()
-      .then((res) => setAdmin(res.admin))
+      .then((res) => setAdmin(mergeAdminProfile(res.admin)))
       .catch(() => setToken(''))
       .finally(() => setCheckingAuth(false));
   }, []);
+
+  useEffect(() => {
+    if (!admin || tab !== 'profile') return;
+    setProfileForm({
+      name: admin.name || '',
+      phone: admin.phone || '',
+      title: admin.title || 'Cafe Manager',
+      avatarUrl: admin.avatarUrl || '',
+    });
+  }, [admin?.id, tab]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 980px)');
+    const sync = () => {
+      const mobile = mq.matches;
+      setIsMobile(mobile);
+      setRailOpen(!mobile);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile || !railOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setRailOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [isMobile, railOpen]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setTab('bookings');
+        if (isMobile) setRailOpen(true);
         searchRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isMobile]);
 
   useEffect(() => {
     if (!admin || search) return undefined;
@@ -358,6 +642,13 @@ export default function App() {
 
   const finishBoot = useCallback(() => setBooting(false), []);
 
+  const goTab = useCallback((next) => {
+    setTab(next);
+    if (window.matchMedia('(max-width: 980px)').matches) {
+      setRailOpen(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (admin) setBooting(!prefersReducedMotion());
   }, [admin]);
@@ -366,7 +657,7 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      const [statsRes, bookingsRes, spacesRes, tablesRes, offersRes] = await Promise.all([
+      const [statsRes, bookingsRes, spacesRes, tablesRes, offersRes, menuRes] = await Promise.all([
         adminApi.stats(),
         adminApi.bookings({
           status: statusFilter,
@@ -377,12 +668,22 @@ export default function App() {
         adminApi.spaces(),
         adminApi.tables(),
         adminApi.offers(),
+        adminApi.menuCategories(),
       ]);
       setStats(statsRes);
       setBookings(bookingsRes.bookings || []);
       setSpaces(spacesRes.spaces || []);
       setTables(tablesRes.tables || []);
       setOffers(offersRes.offers || []);
+      const nextCategories = menuRes.categories || [];
+      setMenuCategories(nextCategories);
+      setSelectedMenuCategoryId((prev) => {
+        if (prev && nextCategories.some((cat) => cat.id === prev)) return prev;
+        return nextCategories[0]?.id || '';
+      });
+      if (statsRes?.today) {
+        setCalendarDay((prev) => prev || statsRes.today);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
       if (!getToken()) setAdmin(null);
@@ -550,6 +851,15 @@ export default function App() {
     }
   };
 
+  const handleToggleSpace = async (space) => {
+    try {
+      await adminApi.updateSpace(space.id, { active: space.active === false });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update space');
+    }
+  };
+
   const resetTableForm = () => {
     setEditingTableId(null);
     setTableLabel('');
@@ -648,6 +958,187 @@ export default function App() {
     setTab('spaces');
   };
 
+  const resetMenuCategoryForm = () => {
+    setEditingMenuCategoryId(null);
+    setMenuCategoryForm(EMPTY_MENU_CATEGORY_FORM);
+    setMenuCategorySlugTouched(false);
+    setShowMenuCategoryForm(false);
+  };
+
+  const startCreateMenuCategory = () => {
+    setEditingMenuCategoryId(null);
+    setMenuCategoryForm(EMPTY_MENU_CATEGORY_FORM);
+    setMenuCategorySlugTouched(false);
+    setShowMenuItemForm(false);
+    setEditingMenuItemId(null);
+    setShowMenuCategoryForm(true);
+  };
+
+  const startEditMenuCategory = (category) => {
+    setEditingMenuCategoryId(category.id);
+    setMenuCategoryForm({
+      name: category.name || '',
+      slug: category.slug || '',
+      note: category.note || '',
+      sortOrder: category.sortOrder ?? 0,
+      active: category.active !== false,
+    });
+    setMenuCategorySlugTouched(true);
+    setShowMenuItemForm(false);
+    setEditingMenuItemId(null);
+    setShowMenuCategoryForm(true);
+  };
+
+  const updateMenuCategoryField = (field, value) => {
+    setMenuCategoryForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'name' && !editingMenuCategoryId && !menuCategorySlugTouched) {
+        next.slug = slugifyName(value);
+      }
+      return next;
+    });
+  };
+
+  const handleSaveMenuCategory = async (e) => {
+    e.preventDefault();
+    setSavingMenuCategory(true);
+    setError('');
+    try {
+      const payload = {
+        name: menuCategoryForm.name.trim(),
+        slug: (menuCategoryForm.slug || slugifyName(menuCategoryForm.name)).trim(),
+        note: menuCategoryForm.note.trim() || null,
+        sortOrder: Number(menuCategoryForm.sortOrder) || 0,
+        active: Boolean(menuCategoryForm.active),
+      };
+      if (editingMenuCategoryId) {
+        await adminApi.updateMenuCategory(editingMenuCategoryId, payload);
+      } else {
+        const res = await adminApi.createMenuCategory(payload);
+        if (res.category?.id) setSelectedMenuCategoryId(res.category.id);
+      }
+      resetMenuCategoryForm();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save menu category');
+    } finally {
+      setSavingMenuCategory(false);
+    }
+  };
+
+  const handleDeleteMenuCategory = async (category) => {
+    const ok = window.confirm(
+      `Delete "${category.name}"?\n\nAll items in this category will be removed.`,
+    );
+    if (!ok) return;
+    try {
+      await adminApi.deleteMenuCategory(category.id);
+      if (editingMenuCategoryId === category.id) resetMenuCategoryForm();
+      if (selectedMenuCategoryId === category.id) setSelectedMenuCategoryId('');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete menu category');
+    }
+  };
+
+  const handleToggleMenuCategory = async (category) => {
+    try {
+      await adminApi.updateMenuCategory(category.id, { active: category.active === false });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update menu category');
+    }
+  };
+
+  const resetMenuItemForm = () => {
+    setEditingMenuItemId(null);
+    setMenuItemForm({
+      ...EMPTY_MENU_ITEM_FORM,
+      categoryId: selectedMenuCategoryId || menuCategories[0]?.id || '',
+    });
+    setShowMenuItemForm(false);
+  };
+
+  const startCreateMenuItem = () => {
+    setEditingMenuItemId(null);
+    setMenuItemForm({
+      ...EMPTY_MENU_ITEM_FORM,
+      categoryId: selectedMenuCategoryId || menuCategories[0]?.id || '',
+    });
+    setShowMenuCategoryForm(false);
+    setEditingMenuCategoryId(null);
+    setShowMenuItemForm(true);
+  };
+
+  const startEditMenuItem = (item) => {
+    setEditingMenuItemId(item.id);
+    setMenuItemForm({
+      categoryId: item.categoryId || selectedMenuCategoryId || '',
+      name: item.name || '',
+      price: item.price === null || item.price === undefined ? '' : String(item.price),
+      note: item.note || '',
+      sortOrder: item.sortOrder ?? 0,
+      active: item.active !== false,
+    });
+    setShowMenuCategoryForm(false);
+    setEditingMenuCategoryId(null);
+    setShowMenuItemForm(true);
+  };
+
+  const updateMenuItemField = (field, value) => {
+    setMenuItemForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleSaveMenuItem = async (e) => {
+    e.preventDefault();
+    setSavingMenuItem(true);
+    setError('');
+    try {
+      const priceRaw = String(menuItemForm.price).trim();
+      const payload = {
+        categoryId: menuItemForm.categoryId,
+        name: menuItemForm.name.trim(),
+        price: priceRaw === '' ? null : Number(priceRaw),
+        note: menuItemForm.note.trim() || null,
+        sortOrder: Number(menuItemForm.sortOrder) || 0,
+        active: Boolean(menuItemForm.active),
+      };
+      if (editingMenuItemId) {
+        await adminApi.updateMenuItem(editingMenuItemId, payload);
+      } else {
+        await adminApi.createMenuItem(payload);
+      }
+      if (payload.categoryId) setSelectedMenuCategoryId(payload.categoryId);
+      resetMenuItemForm();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save menu item');
+    } finally {
+      setSavingMenuItem(false);
+    }
+  };
+
+  const handleDeleteMenuItem = async (item) => {
+    const ok = window.confirm(`Delete "${item.name}" from the menu?`);
+    if (!ok) return;
+    try {
+      await adminApi.deleteMenuItem(item.id);
+      if (editingMenuItemId === item.id) resetMenuItemForm();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete menu item');
+    }
+  };
+
+  const handleToggleMenuItem = async (item) => {
+    try {
+      await adminApi.updateMenuItem(item.id, { active: !item.active });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update menu item');
+    }
+  };
+
   const tablesForSpace = (spaceId) =>
     tables
       .filter((table) => table.spaceId === spaceId)
@@ -663,6 +1154,45 @@ export default function App() {
     .sort((a, b) => String(a.label).localeCompare(String(b.label)));
 
   const linkingSpace = spaces.find((sp) => sp.id === linkingSpaceId);
+
+  const updateProfileField = (key, value) => {
+    setProfileForm((prev) => ({ ...prev, [key]: value }));
+    setProfileSaved(false);
+  };
+
+  const handleAvatarPick = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      updateProfileField('avatarUrl', dataUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update photo');
+    }
+  };
+
+  const handleSaveProfile = (e) => {
+    e.preventDefault();
+    if (!admin) return;
+    const name = profileForm.name.trim();
+    if (name.length < 2) {
+      setError('Name must be at least 2 characters');
+      return;
+    }
+    setSavingProfile(true);
+    setError('');
+    const nextProfile = {
+      name,
+      phone: profileForm.phone.trim(),
+      title: profileForm.title.trim() || 'Cafe Manager',
+      avatarUrl: profileForm.avatarUrl || '',
+    };
+    saveStoredProfile(admin.id, nextProfile);
+    setAdmin((prev) => (prev ? { ...prev, ...nextProfile, email: prev.email, id: prev.id, role: prev.role } : prev));
+    setProfileSaved(true);
+    setSavingProfile(false);
+  };
 
   const handleCreateOffer = async (e) => {
     e.preventDefault();
@@ -703,6 +1233,37 @@ export default function App() {
 
   const attentionCount = useMemo(() => stats?.pendingCount ?? 0, [stats?.pendingCount]);
 
+  const filteredSpaces = useMemo(() => {
+    const q = spaceSearch.trim().toLowerCase();
+    if (!q) return spaces;
+    return spaces.filter((sp) => {
+      const hay = `${sp.name || ''} ${sp.tagline || ''} ${sp.slug || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [spaces, spaceSearch]);
+
+  const filteredTables = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    const list = tables.slice().sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    if (!q) return list;
+    return list.filter((t) => String(t.label || '').toLowerCase().includes(q));
+  }, [tables, tableSearch]);
+
+  const selectedMenuCategory = useMemo(
+    () => menuCategories.find((cat) => cat.id === selectedMenuCategoryId) || menuCategories[0] || null,
+    [menuCategories, selectedMenuCategoryId],
+  );
+
+  const filteredMenuItems = useMemo(() => {
+    const items = selectedMenuCategory?.items || [];
+    const q = menuSearch.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) => {
+      const hay = `${item.name || ''} ${item.note || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [selectedMenuCategory, menuSearch]);
+
   const greeting = useMemo(() => greetingForHour(new Date().getHours()), []);
   const firstName = useMemo(() => {
     const raw = (admin?.name || '').trim();
@@ -710,6 +1271,17 @@ export default function App() {
     const cleaned = raw.replace(/^Good Vibes\s+/i, '').trim();
     return cleaned.split(/\s+/)[0] || 'Manager';
   }, [admin?.name]);
+
+  const selectedCalendarDay = calendarDay || stats?.today || '';
+  const calendarDays = stats?.calendar || [];
+  const selectedDayData =
+    calendarDays.find((d) => d.date === selectedCalendarDay) || calendarDays[0] || null;
+  const weekStats = stats?.week;
+  const floorStats = stats?.floor;
+  const occupancyPct = floorStats?.occupancyPct ?? 0;
+  const ringStyle = {
+    background: `conic-gradient(#fff8f2 ${occupancyPct * 3.6}deg, rgba(255,248,242,0.18) 0deg)`,
+  };
 
   if (checkingAuth) {
     return (
@@ -728,9 +1300,21 @@ export default function App() {
     <div className="app-atmosphere">
       <RoomBackdrop />
       {booting && <BootIntro onDone={finishBoot} />}
-      <div className={`dash-shell ${booting ? 'booting' : ''}`} style={{ '--base': '1200ms' }}>
-        <aside className="dock">
-          <div className="dock-brand">
+      <div
+        className={`dash-shell ${booting ? 'booting' : ''} ${railOpen ? 'rail-open' : 'rail-folded'}`}
+        style={{ '--base': '1200ms' }}
+      >
+        <header className="app-topbar">
+          <button
+            type="button"
+            className="hamburger-btn"
+            aria-label={railOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={railOpen}
+            onClick={() => setRailOpen((v) => !v)}
+          >
+            {railOpen ? <X size={22} /> : <Menu size={22} />}
+          </button>
+          <div className="app-topbar-brand">
             <div className="brand-mark">
               <img src="/logo.webp" alt="" />
             </div>
@@ -739,8 +1323,57 @@ export default function App() {
               <span>Cafe workspace</span>
             </div>
           </div>
+          <button
+            type="button"
+            className="topbar-profile"
+            aria-label="Open profile"
+            title="Profile"
+            onClick={() => goTab('profile')}
+          >
+            <ProfileAvatar admin={admin} size="md" />
+          </button>
+        </header>
 
-          <label className={`dock-search ${search ? 'has-value' : ''}`}>
+        {isMobile && railOpen && (
+          <button
+            type="button"
+            className="dock-scrim"
+            aria-label="Close menu"
+            onClick={() => setRailOpen(false)}
+          />
+        )}
+
+        <aside
+          ref={dockRef}
+          className={`dock ${railOpen ? 'open' : ''}`}
+          aria-hidden={isMobile && !railOpen ? true : undefined}
+          inert={isMobile && !railOpen ? true : undefined}
+        >
+          <button
+            type="button"
+            className="dock-toggle"
+            aria-label={railOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+            title={railOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+            onClick={() => setRailOpen((v) => !v)}
+          >
+            <ChevronLeft size={16} strokeWidth={2.4} />
+          </button>
+
+          <div className="dock-brand">
+            <div className="brand-mark">
+              <img src="/logo.webp" alt="" />
+            </div>
+            <div className="dock-brand-copy">
+              <strong>Good Vibes</strong>
+              <span>Cafe workspace</span>
+            </div>
+          </div>
+
+          <label
+            className={`dock-search ${search ? 'has-value' : ''}`}
+            data-dock
+            data-tip="Search ⌘K"
+          >
             <span className="search-orb" aria-hidden="true">
               <i />
               <i />
@@ -755,7 +1388,7 @@ export default function App() {
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
-                  setTab('bookings');
+                  goTab('bookings');
                 }}
               />
               {!search && <span className="typed-hint">{SEARCH_HINTS[hintIndex]}</span>}
@@ -763,26 +1396,34 @@ export default function App() {
             <span className="kbd">⌘K</span>
           </label>
 
-          <div className="dock-nav-wrap">
+          <nav className="dock-nav-wrap">
             <div className="dock-section">
               <div className="dock-label">Main</div>
               <button
                 type="button"
                 className={`dock-link ${tab === 'dashboard' ? 'active' : ''}`}
                 style={{ '--i': 0 }}
-                onClick={() => setTab('dashboard')}
+                data-dock
+                data-tip="Dashboard"
+                aria-label="Dashboard"
+                aria-current={tab === 'dashboard' ? 'page' : undefined}
+                onClick={() => goTab('dashboard')}
               >
-                <LayoutDashboard size={16} />
-                Dashboard
+                <LayoutDashboard size={18} />
+                <span className="dock-link-label">Dashboard</span>
               </button>
               <button
                 type="button"
                 className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
                 style={{ '--i': 1 }}
-                onClick={() => setTab('bookings')}
+                data-dock
+                data-tip="Bookings"
+                aria-label="Bookings"
+                aria-current={tab === 'bookings' ? 'page' : undefined}
+                onClick={() => goTab('bookings')}
               >
-                <ClipboardList size={16} />
-                Bookings
+                <ClipboardList size={18} />
+                <span className="dock-link-label">Bookings</span>
                 {(stats?.pendingCount ?? 0) > 0 && (
                   <span className="dock-count">{stats.pendingCount}</span>
                 )}
@@ -791,19 +1432,40 @@ export default function App() {
                 type="button"
                 className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
                 style={{ '--i': 2 }}
-                onClick={() => setTab('spaces')}
+                data-dock
+                data-tip="Spaces"
+                aria-label="Spaces"
+                aria-current={tab === 'spaces' ? 'page' : undefined}
+                onClick={() => goTab('spaces')}
               >
-                <Building2 size={16} />
-                Spaces
+                <Building2 size={18} />
+                <span className="dock-link-label">Spaces</span>
               </button>
               <button
                 type="button"
                 className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
                 style={{ '--i': 3 }}
-                onClick={() => setTab('tables')}
+                data-dock
+                data-tip="Tables"
+                aria-label="Tables"
+                aria-current={tab === 'tables' ? 'page' : undefined}
+                onClick={() => goTab('tables')}
               >
-                <Table2 size={16} />
-                Tables
+                <Table2 size={18} />
+                <span className="dock-link-label">Tables</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
+                style={{ '--i': 4 }}
+                data-dock
+                data-tip="Menu"
+                aria-label="Menu"
+                aria-current={tab === 'menu' ? 'page' : undefined}
+                onClick={() => goTab('menu')}
+              >
+                <Utensils size={18} />
+                <span className="dock-link-label">Menu</span>
               </button>
             </div>
 
@@ -812,37 +1474,56 @@ export default function App() {
               <button
                 type="button"
                 className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                style={{ '--i': 4 }}
-                onClick={() => setTab('offers')}
+                style={{ '--i': 5 }}
+                data-dock
+                data-tip="Offers"
+                aria-label="Offers & Ad ROI"
+                aria-current={tab === 'offers' ? 'page' : undefined}
+                onClick={() => goTab('offers')}
               >
-                <Tag size={16} />
-                Offers & Ad ROI
+                <Tag size={18} />
+                <span className="dock-link-label">Offers & Ad ROI</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
+                style={{ '--i': 6 }}
+                data-dock
+                data-tip="Profile"
+                aria-label="Profile"
+                aria-current={tab === 'profile' ? 'page' : undefined}
+                onClick={() => goTab('profile')}
+              >
+                <UserRound size={18} />
+                <span className="dock-link-label">Profile</span>
               </button>
             </div>
-          </div>
+          </nav>
 
           <div className="dock-spacer" />
 
-          <div className="dock-meta">
-            <strong>{admin.name}</strong>
-            {admin.email}
-          </div>
+          <button type="button" className="dock-meta dock-meta-btn" onClick={() => goTab('profile')}>
+            <ProfileAvatar admin={admin} size="sm" />
+            <span className="dock-meta-copy">
+              <strong>{admin.name}</strong>
+              <span className="dock-meta-email">{admin.email}</span>
+            </span>
+          </button>
 
           <div className="dock-foot">
-            <button type="button" className="dock-link" onClick={loadAll} disabled={loading}>
-              <RefreshCw size={16} />
-              {loading ? 'Refreshing...' : 'Refresh'}
-            </button>
             <button
               type="button"
               className="dock-link"
+              data-dock
+              data-tip="Logout"
+              aria-label="Logout"
               onClick={() => {
                 setToken('');
                 setAdmin(null);
               }}
             >
-              <LogOut size={16} />
-              Logout
+              <LogOut size={18} />
+              <span className="dock-link-label">Logout</span>
             </button>
           </div>
         </aside>
@@ -864,76 +1545,276 @@ export default function App() {
                 </div>
               </div>
 
-              <section className="kpi-grid">
+              <div className="dash-board">
+                <article className="week-hero">
+                  <div className="week-hero-copy">
+                    <span className="week-hero-eyebrow">This week · floor outlook</span>
+                    <h2 className="week-hero-title">Tables & spaces booked for the week</h2>
+                    <p className="week-hero-sub">
+                      {weekStats?.total
+                        ? `${weekStats.total} booking${weekStats.total === 1 ? '' : 's'} · ${weekStats.guests || 0} guests expected`
+                        : 'No bookings on the books for this week yet.'}
+                    </p>
+                    <div className="week-hero-stats">
+                      <div>
+                        <strong>{weekStats?.tablesBooked ?? 0}</strong>
+                        <span>Tables booked</span>
+                      </div>
+                      <div>
+                        <strong>{weekStats?.spacesBooked ?? 0}</strong>
+                        <span>Spaces booked</span>
+                      </div>
+                      <div>
+                        <strong>{stats?.todayCount ?? 0}</strong>
+                        <span>Today</span>
+                      </div>
+                    </div>
+                    <div className="week-hero-actions">
+                      <button
+                        type="button"
+                        className="btn btn-light"
+                        onClick={() => {
+                          setStatusFilter('ALL');
+                          setDateFilter('');
+                          setTab('bookings');
+                        }}
+                      >
+                        View bookings <ArrowUpRight size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-fab btn-fab-light"
+                        aria-label="Add booking"
+                        title="Add booking"
+                        onClick={() => {
+                          resetBookingForm();
+                          setShowBookingForm(true);
+                          setTab('bookings');
+                        }}
+                      >
+                        <Plus size={18} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="week-hero-ring" aria-hidden="true">
+                    <div className="occupancy-ring" style={ringStyle}>
+                      <div className="occupancy-ring-core">
+                        <strong>{occupancyPct}%</strong>
+                        <span>on floor</span>
+                      </div>
+                    </div>
+                    <p className="occupancy-caption">
+                      {floorStats?.activeTables ?? 0} of {floorStats?.activeTableCount ?? 0} tables
+                      seated now
+                    </p>
+                  </div>
+                </article>
+
+                <aside className="dash-calendar">
+                  <div className="dash-cal-head">
+                    <div>
+                      <strong className="dash-cal-daynum">
+                        {selectedDayData
+                          ? String(Number(selectedDayData.date.slice(-2))).padStart(2, '0')
+                          : '--'}
+                      </strong>
+                      <span className="dash-cal-weekday">
+                        {selectedDayData?.weekday || '—'}
+                      </span>
+                    </div>
+                    <p>
+                      {weekStats?.start && weekStats?.end
+                        ? `Week ${weekStats.start.slice(5)} → ${weekStats.end.slice(5)}`
+                        : 'This week'}
+                      {selectedDayData ? ` · ${selectedDayData.count} bookings` : ''}
+                    </p>
+                  </div>
+
+                  <div className="dash-cal-strip" role="tablist" aria-label="Week days">
+                    {calendarDays.map((day) => {
+                      const dayNum = Number(day.date.slice(-2));
+                      const active = day.date === selectedCalendarDay;
+                      return (
+                        <button
+                          key={day.date}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`dash-cal-chip ${active ? 'active' : ''}`}
+                          onClick={() => setCalendarDay(day.date)}
+                        >
+                          <span>{day.weekday?.[0] || '?'}</span>
+                          <strong>{dayNum}</strong>
+                          {day.count > 0 ? <i /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="dash-cal-events">
+                    {!selectedDayData?.bookings?.length ? (
+                      <div className="dash-cal-empty">No bookings on this day.</div>
+                    ) : (
+                      selectedDayData.bookings.map((b, idx) => (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className="dash-cal-event"
+                          onClick={() => {
+                            setStatusFilter('ALL');
+                            setDateFilter(selectedDayData.date);
+                            setSearch(b.code || b.customerName || '');
+                            setTab('bookings');
+                          }}
+                        >
+                          <div className="dash-cal-event-time">
+                            <strong>{b.timeSlot}</strong>
+                            {idx === 0 && selectedDayData.date === stats?.today ? (
+                              <span className="dash-cal-next">Next</span>
+                            ) : null}
+                          </div>
+                          <div className="dash-cal-event-body">
+                            <strong>
+                              {b.customerName}
+                              {b.tableLabel ? ` · ${b.tableLabel}` : ''}
+                            </strong>
+                            <span>
+                              {b.type === 'TABLE'
+                                ? b.spaceName || 'Table booking'
+                                : b.spaceName || b.type}
+                              {' · '}
+                              {b.guestCount} guests
+                            </span>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </aside>
+              </div>
+
+              <section className="floor-kpi-grid">
                 <button
                   type="button"
-                  className="kpi-card kpi-card-btn"
+                  className="floor-kpi"
                   style={{ '--i': 0 }}
+                  onClick={() => {
+                    setStatusFilter('SEATED');
+                    setDateFilter(stats?.today || '');
+                    setTab('bookings');
+                  }}
+                >
+                  <div className="floor-kpi-top">
+                    <span className="floor-kpi-icon">
+                      <Table2 size={16} />
+                    </span>
+                    <span className="floor-kpi-hint">Live now</span>
+                  </div>
+                  <RollingNumber value={floorStats?.activeTables ?? 0} className="floor-kpi-value" />
+                  <div className="floor-kpi-label">Active tables</div>
+                  <p className="floor-kpi-sub">Seated from the booking app · still dining</p>
+                </button>
+
+                <button
+                  type="button"
+                  className="floor-kpi"
+                  style={{ '--i': 1 }}
+                  onClick={() => {
+                    setStatusFilter('COMPLETED');
+                    setDateFilter(stats?.today || '');
+                    setTab('bookings');
+                  }}
+                >
+                  <div className="floor-kpi-top">
+                    <span className="floor-kpi-icon">
+                      <Utensils size={16} />
+                    </span>
+                    <span className="floor-kpi-hint">Re-approach</span>
+                  </div>
+                  <RollingNumber
+                    value={floorStats?.completedTables ?? 0}
+                    className="floor-kpi-value"
+                  />
+                  <div className="floor-kpi-label">Completed tables</div>
+                  <p className="floor-kpi-sub">Order done · offer dessert or another dish</p>
+                </button>
+
+                <button
+                  type="button"
+                  className="floor-kpi floor-kpi-accent"
+                  style={{ '--i': 2 }}
                   onClick={() => {
                     setStatusFilter('PENDING');
                     setTab('bookings');
                   }}
                 >
-                  <div className="kpi-label">Pending Approval</div>
+                  <div className="floor-kpi-top">
+                    <span className="floor-kpi-icon">
+                      <Clock3 size={16} />
+                    </span>
+                    <span className="floor-kpi-hint">Needs review</span>
+                  </div>
                   <RollingNumber
-                    value={stats?.pendingCount ?? 0}
-                    className="kpi-value accent-brick"
+                    value={floorStats?.pendingCount ?? 0}
+                    className="floor-kpi-value"
                   />
+                  <div className="floor-kpi-label">Pending approvals</div>
+                  <p className="floor-kpi-sub">New requests waiting for confirmation</p>
                 </button>
+
                 <button
                   type="button"
-                  className="kpi-card kpi-card-btn"
-                  style={{ '--i': 1 }}
+                  className="floor-kpi"
+                  style={{ '--i': 3 }}
                   onClick={() => {
-                    setStatusFilter('ALL');
-                    setDateFilter(new Date().toISOString().slice(0, 10));
+                    setStatusFilter('SEATED');
+                    setDateFilter(stats?.today || '');
                     setTab('bookings');
                   }}
                 >
-                  <div className="kpi-label">Bookings Today</div>
-                  <RollingNumber value={stats?.todayCount ?? 0} className="kpi-value" />
-                </button>
-                <div className="kpi-card" style={{ '--i': 2 }}>
-                  <div className="kpi-label">Celebrations & Events</div>
+                  <div className="floor-kpi-top">
+                    <span className="floor-kpi-icon">
+                      <Users size={16} />
+                    </span>
+                    <span className="floor-kpi-hint">On floor</span>
+                  </div>
                   <RollingNumber
-                    value={stats?.celebrationEventCount ?? 0}
-                    className="kpi-value accent-bamboo"
+                    value={floorStats?.guestsOnFloor ?? 0}
+                    className="floor-kpi-value"
                   />
-                </div>
-                <button
-                  type="button"
-                  className="kpi-card kpi-card-btn"
-                  style={{ '--i': 3 }}
-                  onClick={() => setTab('offers')}
-                >
-                  <div className="kpi-label">Counter Redemptions</div>
-                  <RollingNumber value={stats?.totalRedemptions ?? 0} className="kpi-value" />
+                  <div className="floor-kpi-label">Guests seated</div>
+                  <p className="floor-kpi-sub">
+                    {floorStats?.confirmedToday ?? 0} more confirmed later today
+                  </p>
                 </button>
               </section>
-
             </section>
           )}
 
           {tab === 'bookings' && (
             <section className="page-section">
-              <div className="page-head">
-                <div>
-                  <h2 className="page-title">Bookings</h2>
-                  <p className="page-sub">Review, assign, and update guest reservations.</p>
-                </div>
+              <div className="page-head bookings-head">
+                <h2 className="page-title">Bookings</h2>
                 <div className="page-head-actions">
                   <button
                     type="button"
-                    className="btn btn-outline"
+                    className={`btn btn-outline bookings-pending-btn${statusFilter === 'PENDING' ? ' is-active' : ''}`}
                     onClick={() => setStatusFilter('PENDING')}
                   >
                     <Clock3 size={15} />
-                    Pending
-                    {(stats?.pendingCount ?? 0) > 0 ? ` (${stats.pendingCount})` : ''}
+                    <span className="bookings-pending-label">Pending</span>
+                    {(stats?.pendingCount ?? 0) > 0 ? (
+                      <span className="bookings-pending-count">{stats.pendingCount}</span>
+                    ) : null}
                   </button>
-                  <button type="button" className="btn btn-dark" onClick={startCreateBooking}>
-                    <Plus size={15} />
-                    Add booking
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add booking"
+                    title="Add booking"
+                    onClick={startCreateBooking}
+                  >
+                    <Plus size={18} />
                   </button>
                 </div>
               </div>
@@ -1098,57 +1979,64 @@ export default function App() {
                 </div>
               )}
 
-              <section className="panel">
-              <div className="toolbar">
-                <select
-                  className="select"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                >
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      Status: {s}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  className="select"
-                  value={typeFilter}
-                  onChange={(e) => setTypeFilter(e.target.value)}
-                >
-                  {TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      Type: {t}
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  type="date"
-                  className="input"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                />
-
+              <section className="panel bookings-panel">
+              <div className="toolbar bookings-filters">
                 <input
                   type="search"
-                  className="input"
-                  style={{ flex: 1, minWidth: '200px' }}
-                  placeholder="Search booking code, guest name, or phone..."
+                  className="input bookings-filter-search"
+                  placeholder="Code, guest, or phone"
+                  aria-label="Search bookings"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
 
-                {dateFilter && (
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={() => setDateFilter('')}
+                <div className="bookings-filter-row">
+                  <select
+                    className="select"
+                    aria-label="Filter by status"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
                   >
-                    Clear date
-                  </button>
-                )}
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s === 'ALL' ? 'All status' : s}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    className="select"
+                    aria-label="Filter by type"
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                  >
+                    {TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t === 'ALL' ? 'All types' : t}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="bookings-filter-date">
+                    <input
+                      type="date"
+                      className="input"
+                      aria-label="Filter by date"
+                      value={dateFilter}
+                      onChange={(e) => setDateFilter(e.target.value)}
+                    />
+                    {dateFilter ? (
+                      <button
+                        type="button"
+                        className="bookings-date-clear"
+                        aria-label="Clear date"
+                        onClick={() => setDateFilter('')}
+                      >
+                        <X size={14} />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
 
               {bookings.length === 0 ? (
@@ -1199,8 +2087,7 @@ export default function App() {
                         <span>
                           <strong>Space:</strong>{' '}
                           <select
-                            className="select"
-                            style={{ padding: '0.2rem 0.45rem', marginLeft: '0.25rem' }}
+                            className="select select-sm"
                             value={b.spaceId || ''}
                             onChange={(e) =>
                               updateBooking(b.id, {
@@ -1220,8 +2107,7 @@ export default function App() {
                         <span>
                           <strong>Table:</strong>{' '}
                           <select
-                            className="select"
-                            style={{ padding: '0.2rem 0.45rem', marginLeft: '0.25rem' }}
+                            className="select select-sm"
                             value={b.tableId || ''}
                             disabled={!b.spaceId}
                             onChange={(e) =>
@@ -1311,16 +2197,18 @@ export default function App() {
           )}
 
           {tab === 'spaces' && (
-            <section className="page-section">
-              <div className="page-head">
-                <div>
-                  <h2 className="page-title">Spaces</h2>
-                  <p className="page-sub">Manage cafe areas, capacity, and floor assignments.</p>
-                </div>
+            <section className="page-section spaces-page">
+              <div className="page-head spaces-head">
+                <h2 className="page-title">Spaces</h2>
                 <div className="page-head-actions">
-                  <button type="button" className="btn btn-dark" onClick={startCreateSpace}>
-                    <Plus size={15} />
-                    Add space
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add space"
+                    title="Add space"
+                    onClick={startCreateSpace}
+                  >
+                    <Plus size={18} />
                   </button>
                 </div>
               </div>
@@ -1502,18 +2390,20 @@ export default function App() {
                     <div className="table-list space-linked-list">
                       {tablesForSpace(linkingSpace.id).map((table) => (
                         <div className="table-row table-row-compact" key={table.id}>
-                          <div className="table-row-primary">
-                            <strong className="serif">{table.label}</strong>
-                            <span className="table-row-space">{table.seats} seats</span>
-                          </div>
-                          <div className="table-row-actions">
-                            <button
-                              type="button"
-                              className="btn btn-outline"
-                              onClick={() => handleUnlinkTable(table)}
-                            >
-                              Unlink
-                            </button>
+                          <div className="table-row-main">
+                            <div className="table-row-primary">
+                              <strong className="serif">{table.label}</strong>
+                              <span className="table-row-space">{table.seats} seats</span>
+                            </div>
+                            <div className="table-row-actions">
+                              <button
+                                type="button"
+                                className="btn btn-outline"
+                                onClick={() => handleUnlinkTable(table)}
+                              >
+                                Unlink
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -1527,76 +2417,118 @@ export default function App() {
                   <Building2 size={28} />
                   <h3>No spaces yet</h3>
                   <p>Add your first cafe area so bookings can be assigned to the floor.</p>
-                  <button type="button" className="btn btn-dark" onClick={startCreateSpace}>
-                    <Plus size={15} />
-                    Add space
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add space"
+                    title="Add space"
+                    onClick={startCreateSpace}
+                  >
+                    <Plus size={18} />
                   </button>
                 </div>
               ) : (
-                <div className="space-grid">
-                  {spaces.map((sp) => (
-                    <article
-                      className={`space-card ${linkingSpaceId === sp.id ? 'is-linking' : ''}`}
-                      key={sp.id}
-                    >
-                      <div className="space-card-top">
-                        <div>
-                          <h3 className="serif">{sp.name}</h3>
-                          {sp.tagline ? <p>{sp.tagline}</p> : null}
-                        </div>
-                        <span
-                          className={`badge ${sp.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
+                <>
+                  <label className="list-search">
+                    <Search size={15} aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="input"
+                      placeholder="Search spaces…"
+                      aria-label="Search spaces"
+                      value={spaceSearch}
+                      onChange={(e) => setSpaceSearch(e.target.value)}
+                    />
+                  </label>
+
+                  {filteredSpaces.length === 0 ? (
+                    <p className="empty-inline">No spaces match “{spaceSearch.trim()}”.</p>
+                  ) : (
+                    <div className="space-grid">
+                      {filteredSpaces.map((sp) => (
+                        <article
+                          className={`space-card ${linkingSpaceId === sp.id ? 'is-linking' : ''}`}
+                          key={sp.id}
                         >
-                          {sp.active === false ? 'Inactive' : 'Active'}
-                        </span>
-                      </div>
-                      <div className="meta-chips">
-                        <span>{sp.capacity} capacity</span>
-                        <span>Min {sp.minGuests || 1}</span>
-                        <span>{tablesForSpace(sp.id).length} tables</span>
-                        {sp.bookableForEvents !== false && <span>Events</span>}
-                      </div>
-                      <div className="space-card-actions">
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          onClick={() => startEditSpace(sp)}
-                        >
-                          <Pencil size={14} /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-bamboo"
-                          onClick={() => openSpaceTableLinks(sp.id)}
-                        >
-                          <Table2 size={14} /> Tables
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          onClick={() => handleDeleteSpace(sp)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
+                          <div className="space-card-top">
+                            <div className="space-card-copy">
+                              <h3 className="serif">{sp.name}</h3>
+                              {sp.tagline ? <p>{sp.tagline}</p> : null}
+                            </div>
+                            <span
+                              className={`badge ${sp.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
+                            >
+                              {sp.active === false ? 'Off' : 'On'}
+                            </span>
+                          </div>
+                          <div className="meta-chips">
+                            <span>{sp.capacity} cap</span>
+                            <span>Min {sp.minGuests || 1}</span>
+                            <span>{tablesForSpace(sp.id).length} tbl</span>
+                            {sp.bookableForEvents !== false && <span>Events</span>}
+                          </div>
+                          <div className="space-card-actions">
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-icon"
+                              aria-label={`Edit ${sp.name}`}
+                              title="Edit"
+                              onClick={() => startEditSpace(sp)}
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-bamboo btn-icon"
+                              aria-label={`Tables for ${sp.name}`}
+                              title="Tables"
+                              onClick={() => openSpaceTableLinks(sp.id)}
+                            >
+                              <Table2 size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-icon"
+                              aria-label={
+                                sp.active === false ? `Activate ${sp.name}` : `Pause ${sp.name}`
+                              }
+                              title={sp.active === false ? 'Activate' : 'Pause'}
+                              onClick={() => handleToggleSpace(sp)}
+                            >
+                              {sp.active === false ? <Play size={15} /> : <Pause size={15} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-icon"
+                              aria-label={`Delete ${sp.name}`}
+                              title="Delete"
+                              onClick={() => handleDeleteSpace(sp)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}
 
           {tab === 'tables' && (
-            <section className="page-section">
-              <div className="page-head">
-                <div>
-                  <h2 className="page-title">Tables</h2>
-                  <p className="page-sub">Cafe-wide tables · link them to spaces on the Spaces page.</p>
-                </div>
+            <section className="page-section tables-page">
+              <div className="page-head tables-head">
+                <h2 className="page-title">Tables</h2>
                 <div className="page-head-actions">
-                  <button type="button" className="btn btn-dark" onClick={startCreateTable}>
-                    <Plus size={15} />
-                    Add table
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add table"
+                    title="Add table"
+                    onClick={startCreateTable}
+                  >
+                    <Plus size={18} />
                   </button>
                 </div>
               </div>
@@ -1663,13 +2595,29 @@ export default function App() {
                   <Table2 size={28} />
                   <h3>No tables yet</h3>
                   <p>Add tables here, then link them to spaces from the Spaces page.</p>
-                  <button type="button" className="btn btn-dark" onClick={startCreateTable}>
-                    <Plus size={15} />
-                    Add table
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add table"
+                    title="Add table"
+                    onClick={startCreateTable}
+                  >
+                    <Plus size={18} />
                   </button>
                 </div>
               ) : (
                 <div className="panel table-list-panel">
+                  <label className="list-search">
+                    <Search size={15} aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="input"
+                      placeholder="Search tables…"
+                      aria-label="Search tables"
+                      value={tableSearch}
+                      onChange={(e) => setTableSearch(e.target.value)}
+                    />
+                  </label>
                   <div className="table-list-head" aria-hidden="true">
                     <span>Table</span>
                     <span>Seats</span>
@@ -1677,50 +2625,549 @@ export default function App() {
                     <span />
                   </div>
                   <div className="table-list">
-                    {tables
-                      .slice()
-                      .sort((a, b) => String(a.label).localeCompare(String(b.label)))
-                      .map((table) => (
+                    {filteredTables.length === 0 ? (
+                      <p className="empty-inline">No tables match “{tableSearch.trim()}”.</p>
+                    ) : (
+                      filteredTables.map((table) => (
                         <div className="table-row" key={table.id}>
-                          <div className="table-row-primary">
-                            <strong className="serif">{table.label}</strong>
-                          </div>
-                          <div className="table-row-meta">
-                            <span>{table.seats} seats</span>
-                            <span
-                              className={`badge ${table.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
-                            >
-                              {table.active === false ? 'Paused' : 'Active'}
-                            </span>
-                          </div>
-                          <div className="table-row-actions">
-                            <button
-                              type="button"
-                              className="btn btn-outline"
-                              onClick={() => startEditTable(table)}
-                            >
-                              <Pencil size={14} /> Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-outline"
-                              onClick={() => handleToggleTable(table)}
-                            >
-                              {table.active === false ? 'Activate' : 'Pause'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger"
-                              onClick={() => handleDeleteTable(table)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                          <div className="table-row-main">
+                            <div className="table-row-primary">
+                              <strong className="serif">{table.label}</strong>
+                              <div className="table-row-meta">
+                                <span>{table.seats} seats</span>
+                                <span
+                                  className={`badge ${table.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
+                                >
+                                  {table.active === false ? 'Paused' : 'Active'}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="table-row-actions">
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-icon"
+                                aria-label={`Edit ${table.label}`}
+                                title="Edit"
+                                onClick={() => startEditTable(table)}
+                              >
+                                <Pencil size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-icon"
+                                aria-label={
+                                  table.active === false
+                                    ? `Activate ${table.label}`
+                                    : `Pause ${table.label}`
+                                }
+                                title={table.active === false ? 'Activate' : 'Pause'}
+                                onClick={() => handleToggleTable(table)}
+                              >
+                                {table.active === false ? <Play size={15} /> : <Pause size={15} />}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-icon"
+                                aria-label={`Delete ${table.label}`}
+                                title="Delete"
+                                onClick={() => handleDeleteTable(table)}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      ))}
+                      ))
+                    )}
                   </div>
                 </div>
               )}
+            </section>
+          )}
+
+          {tab === 'menu' && (
+            <section className="page-section menu-page">
+              <div className="page-head tables-head">
+                <h2 className="page-title">Menu</h2>
+                <div className="page-head-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={startCreateMenuCategory}
+                  >
+                    Add category
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add menu item"
+                    title="Add menu item"
+                    onClick={startCreateMenuItem}
+                    disabled={menuCategories.length === 0}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+              </div>
+
+              {showMenuCategoryForm && (
+                <div className="panel form-panel">
+                  <div className="panel-head">
+                    <div>
+                      <h3>{editingMenuCategoryId ? 'Edit category' : 'New category'}</h3>
+                      <p>Groups items on the cafe site menu board.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      onClick={resetMenuCategoryForm}
+                      aria-label="Close form"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <form onSubmit={handleSaveMenuCategory} className="form-stack">
+                    <div className="field-grid">
+                      <label className="field field-span-2">
+                        <span>Name</span>
+                        <input
+                          className="input"
+                          placeholder="e.g. Thin Crust Italian Pizzas"
+                          value={menuCategoryForm.name}
+                          onChange={(e) => updateMenuCategoryField('name', e.target.value)}
+                          required
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Slug</span>
+                        <input
+                          className="input"
+                          placeholder="thin-crust-pizzas"
+                          value={menuCategoryForm.slug}
+                          onChange={(e) => {
+                            setMenuCategorySlugTouched(true);
+                            updateMenuCategoryField('slug', slugifyName(e.target.value));
+                          }}
+                          required
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Sort order</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          max="999"
+                          value={menuCategoryForm.sortOrder}
+                          onChange={(e) => updateMenuCategoryField('sortOrder', e.target.value)}
+                        />
+                      </label>
+                      <label className="field field-span-2">
+                        <span>Note</span>
+                        <input
+                          className="input"
+                          placeholder="Optional line under the category title"
+                          value={menuCategoryForm.note}
+                          onChange={(e) => updateMenuCategoryField('note', e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className="check-row">
+                      <label className="check-pill">
+                        <input
+                          type="checkbox"
+                          checked={menuCategoryForm.active}
+                          onChange={(e) => updateMenuCategoryField('active', e.target.checked)}
+                        />
+                        Active on site
+                      </label>
+                    </div>
+                    <div className="form-actions">
+                      <button type="submit" className="btn btn-dark" disabled={savingMenuCategory}>
+                        {savingMenuCategory
+                          ? 'Saving...'
+                          : editingMenuCategoryId
+                            ? 'Save changes'
+                            : 'Create category'}
+                      </button>
+                      <button type="button" className="btn btn-outline" onClick={resetMenuCategoryForm}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {showMenuItemForm && (
+                <div className="panel form-panel">
+                  <div className="panel-head">
+                    <div>
+                      <h3>{editingMenuItemId ? 'Edit menu item' : 'New menu item'}</h3>
+                      <p>Leave price blank for display-only items.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      onClick={resetMenuItemForm}
+                      aria-label="Close form"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <form onSubmit={handleSaveMenuItem} className="form-stack">
+                    <div className="field-grid">
+                      <label className="field field-span-2">
+                        <span>Category</span>
+                        <select
+                          className="select"
+                          value={menuItemForm.categoryId}
+                          onChange={(e) => updateMenuItemField('categoryId', e.target.value)}
+                          required
+                        >
+                          <option value="">Select category</option>
+                          {menuCategories.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field field-span-2">
+                        <span>Name</span>
+                        <input
+                          className="input"
+                          placeholder="e.g. Margherita Pizza"
+                          value={menuItemForm.name}
+                          onChange={(e) => updateMenuItemField('name', e.target.value)}
+                          required
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Price (₹)</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          max="99999"
+                          placeholder="Leave blank if on display"
+                          value={menuItemForm.price}
+                          onChange={(e) => updateMenuItemField('price', e.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Sort order</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          max="999"
+                          value={menuItemForm.sortOrder}
+                          onChange={(e) => updateMenuItemField('sortOrder', e.target.value)}
+                        />
+                      </label>
+                      <label className="field field-span-2">
+                        <span>Note</span>
+                        <input
+                          className="input"
+                          placeholder="Ingredients or short description"
+                          value={menuItemForm.note}
+                          onChange={(e) => updateMenuItemField('note', e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className="check-row">
+                      <label className="check-pill">
+                        <input
+                          type="checkbox"
+                          checked={menuItemForm.active}
+                          onChange={(e) => updateMenuItemField('active', e.target.checked)}
+                        />
+                        Active on site
+                      </label>
+                    </div>
+                    <div className="form-actions">
+                      <button type="submit" className="btn btn-dark" disabled={savingMenuItem}>
+                        {savingMenuItem
+                          ? 'Saving...'
+                          : editingMenuItemId
+                            ? 'Save changes'
+                            : 'Create item'}
+                      </button>
+                      <button type="button" className="btn btn-outline" onClick={resetMenuItemForm}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {menuCategories.length === 0 ? (
+                <div className="empty-state panel">
+                  <Utensils size={28} />
+                  <h3>No menu yet</h3>
+                  <p>Seed runs on API boot, or add your first category here.</p>
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add category"
+                    title="Add category"
+                    onClick={startCreateMenuCategory}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="menu-tabs" role="tablist" aria-label="Menu categories">
+                    {menuCategories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selectedMenuCategory?.id === cat.id}
+                        className={`menu-tab ${selectedMenuCategory?.id === cat.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedMenuCategoryId(cat.id);
+                          setMenuSearch('');
+                        }}
+                      >
+                        {cat.name}
+                        {cat.active === false ? ' · Off' : ''}
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedMenuCategory && (
+                    <div className="panel table-list-panel">
+                      <div className="panel-head" style={{ marginBottom: '0.75rem' }}>
+                        <div>
+                          <h3>{selectedMenuCategory.name}</h3>
+                          <p>
+                            {selectedMenuCategory.note ||
+                              `${selectedMenuCategory.items?.length || 0} items · edit or add below`}
+                          </p>
+                        </div>
+                        <div className="table-row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-icon"
+                            aria-label={`Edit ${selectedMenuCategory.name}`}
+                            title="Edit category"
+                            onClick={() => startEditMenuCategory(selectedMenuCategory)}
+                          >
+                            <Pencil size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-icon"
+                            aria-label={
+                              selectedMenuCategory.active === false
+                                ? `Activate ${selectedMenuCategory.name}`
+                                : `Pause ${selectedMenuCategory.name}`
+                            }
+                            title={selectedMenuCategory.active === false ? 'Activate' : 'Pause'}
+                            onClick={() => handleToggleMenuCategory(selectedMenuCategory)}
+                          >
+                            {selectedMenuCategory.active === false ? (
+                              <Play size={15} />
+                            ) : (
+                              <Pause size={15} />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-icon"
+                            aria-label={`Delete ${selectedMenuCategory.name}`}
+                            title="Delete category"
+                            onClick={() => handleDeleteMenuCategory(selectedMenuCategory)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <label className="list-search">
+                        <Search size={15} aria-hidden="true" />
+                        <input
+                          type="search"
+                          className="input"
+                          placeholder="Search items…"
+                          aria-label="Search menu items"
+                          value={menuSearch}
+                          onChange={(e) => setMenuSearch(e.target.value)}
+                        />
+                      </label>
+
+                      <div className="table-list">
+                        {filteredMenuItems.length === 0 ? (
+                          <p className="empty-inline">
+                            {menuSearch.trim()
+                              ? `No items match “${menuSearch.trim()}”.`
+                              : 'No items in this category yet.'}
+                          </p>
+                        ) : (
+                          filteredMenuItems.map((item) => (
+                            <div className="table-row" key={item.id}>
+                              <div className="table-row-main">
+                                <div className="table-row-primary">
+                                  <strong className="serif">{item.name}</strong>
+                                  <div className="table-row-meta">
+                                    <span>{formatMenuPrice(item.price)}</span>
+                                    {item.note ? <span>{item.note}</span> : null}
+                                    <span
+                                      className={`badge ${item.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
+                                    >
+                                      {item.active === false ? 'Paused' : 'Active'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="table-row-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-icon"
+                                    aria-label={`Edit ${item.name}`}
+                                    title="Edit"
+                                    onClick={() => startEditMenuItem(item)}
+                                  >
+                                    <Pencil size={15} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-icon"
+                                    aria-label={
+                                      item.active === false
+                                        ? `Activate ${item.name}`
+                                        : `Pause ${item.name}`
+                                    }
+                                    title={item.active === false ? 'Activate' : 'Pause'}
+                                    onClick={() => handleToggleMenuItem(item)}
+                                  >
+                                    {item.active === false ? <Play size={15} /> : <Pause size={15} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-icon"
+                                    aria-label={`Delete ${item.name}`}
+                                    title="Delete"
+                                    onClick={() => handleDeleteMenuItem(item)}
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {tab === 'profile' && (
+            <section className="page-section profile-page">
+              <div className="page-head profile-head">
+                <h2 className="page-title">Profile</h2>
+              </div>
+
+              <form className="panel profile-panel" onSubmit={handleSaveProfile}>
+                <div className="profile-hero">
+                  <div className="profile-photo-wrap">
+                    <ProfileAvatar
+                      admin={{ ...admin, ...profileForm }}
+                      size="xl"
+                    />
+                    <button
+                      type="button"
+                      className="profile-photo-edit"
+                      aria-label="Change profile photo"
+                      onClick={() => avatarInputRef.current?.click()}
+                    >
+                      <Camera size={16} />
+                    </button>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={handleAvatarPick}
+                    />
+                  </div>
+                  <div className="profile-hero-copy">
+                    <h3>{profileForm.name || admin.name}</h3>
+                    <p>{profileForm.title || 'Cafe Manager'}</p>
+                    <span>{admin.email}</span>
+                  </div>
+                </div>
+
+                <div className="field-grid">
+                  <label className="field">
+                    <span>Display name</span>
+                    <input
+                      className="input"
+                      value={profileForm.name}
+                      onChange={(e) => updateProfileField('name', e.target.value)}
+                      required
+                      minLength={2}
+                      maxLength={120}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Role / title</span>
+                    <input
+                      className="input"
+                      value={profileForm.title}
+                      onChange={(e) => updateProfileField('title', e.target.value)}
+                      placeholder="Cafe Manager"
+                      maxLength={80}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Email</span>
+                    <input className="input" value={admin.email || ''} disabled readOnly />
+                  </label>
+                  <label className="field">
+                    <span>Phone</span>
+                    <input
+                      className="input"
+                      type="tel"
+                      value={profileForm.phone}
+                      onChange={(e) => updateProfileField('phone', e.target.value)}
+                      placeholder="10-digit mobile"
+                      maxLength={20}
+                    />
+                  </label>
+                </div>
+
+                <div className="profile-photo-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => avatarInputRef.current?.click()}
+                  >
+                    <Camera size={16} />
+                    Change photo
+                  </button>
+                  {profileForm.avatarUrl ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => updateProfileField('avatarUrl', '')}
+                    >
+                      Remove photo
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="form-actions profile-actions">
+                  <button type="submit" className="btn btn-dark" disabled={savingProfile}>
+                    {savingProfile ? 'Saving...' : 'Save profile'}
+                  </button>
+                  {profileSaved ? <span className="profile-saved">Saved</span> : null}
+                </div>
+              </form>
             </section>
           )}
 

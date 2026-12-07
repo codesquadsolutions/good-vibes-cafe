@@ -101,4 +101,28 @@ export const adminApi = {
     }),
   redeemOffer: (id) =>
     request(`/api/admin/offers/${id}/redeem`, { method: 'POST' }),
+  menuCategories: () => request('/api/admin/menu/categories'),
+  createMenuCategory: (data) =>
+    request('/api/admin/menu/categories', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateMenuCategory: (id, data) =>
+    request(`/api/admin/menu/categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteMenuCategory: (id) =>
+    request(`/api/admin/menu/categories/${id}`, { method: 'DELETE' }),
+  createMenuItem: (data) =>
+    request('/api/admin/menu/items', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateMenuItem: (id, data) =>
+    request(`/api/admin/menu/items/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteMenuItem: (id) => request(`/api/admin/menu/items/${id}`, { method: 'DELETE' }),
 };

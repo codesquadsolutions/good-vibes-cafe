@@ -14,6 +14,7 @@ async function request(path, options = {}) {
 
 export const api = {
   getSpaces: () => request('/api/spaces'),
+  getMenu: () => request('/api/menu'),
   getAvailability: (date, spaceSlug, guestCount, type) => {
     const q = new URLSearchParams({ date });
     if (spaceSlug) q.set('spaceSlug', spaceSlug);

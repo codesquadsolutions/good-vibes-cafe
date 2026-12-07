@@ -1,13 +1,57 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { gsap, useGSAP } from '../lib/gsap';
 import { MENU_CATEGORIES, REAL_DISHES } from '../data/cafeData';
+import { api } from '../lib/api';
+
+function formatPrice(price) {
+  if (price === null || price === undefined || price === '') return 'On display';
+  return `₹${price}`;
+}
+
+function normalizeCategories(categories) {
+  return (categories || [])
+    .map((cat) => ({
+      id: cat.slug || cat.id,
+      name: cat.name,
+      note: cat.note || '',
+      items: (cat.items || []).map((item) => ({
+        id: item.id,
+        name: item.name,
+        price: item.price,
+        note: item.note || '',
+      })),
+    }))
+    .filter((cat) => cat.items.length > 0 || cat.name);
+}
 
 export default function FoodShowcase() {
   const root = useRef(null);
-  const [activeCatId, setActiveCatId] = useState(MENU_CATEGORIES[0].id);
+  const [categories, setCategories] = useState(MENU_CATEGORIES);
+  const [activeCatId, setActiveCatId] = useState(MENU_CATEGORIES[0]?.id || '');
 
-  const activeCategory = MENU_CATEGORIES.find((c) => c.id === activeCatId) || MENU_CATEGORIES[0];
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getMenu()
+      .then((res) => {
+        if (cancelled) return;
+        const next = normalizeCategories(res.categories);
+        if (!next.length) return;
+        setCategories(next);
+        setActiveCatId((prev) =>
+          next.some((cat) => cat.id === prev) ? prev : next[0].id,
+        );
+      })
+      .catch(() => {
+        /* keep static flyer fallback */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const activeCategory = categories.find((c) => c.id === activeCatId) || categories[0];
 
   useGSAP(
     () => {
@@ -98,7 +142,7 @@ export default function FoodShowcase() {
           </div>
 
           <div className="menu-tabs" role="tablist" aria-label="Menu categories">
-            {MENU_CATEGORIES.map((cat) => (
+            {categories.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
@@ -112,16 +156,16 @@ export default function FoodShowcase() {
             ))}
           </div>
 
-          {activeCategory.note && <p className="menu-note">{activeCategory.note}</p>}
+          {activeCategory?.note ? <p className="menu-note">{activeCategory.note}</p> : null}
 
           <div className="menu-list">
-            {activeCategory.items.map((item) => (
-              <div className="menu-row" key={item.name}>
+            {(activeCategory?.items || []).map((item) => (
+              <div className="menu-row" key={item.id || item.name}>
                 <div>
                   <h4>{item.name}</h4>
-                  {item.note && <p>{item.note}</p>}
+                  {item.note ? <p>{item.note}</p> : null}
                 </div>
-                <span>₹{item.price}</span>
+                <span>{formatPrice(item.price)}</span>
               </div>
             ))}
           </div>
