@@ -5,7 +5,7 @@ export const DEFAULT_SPACES = [
   {
     slug: 'yellow-hall',
     name: 'The Yellow Hall & Counter',
-    tagline: 'Vintage tall windows, high-top tables, patisserie counter & Xbox wall.',
+    tagline: 'Vintage tall windows, high-top tables & patisserie counter.',
     capacity: 20,
     minGuests: 1,
     bookableForEvents: true,

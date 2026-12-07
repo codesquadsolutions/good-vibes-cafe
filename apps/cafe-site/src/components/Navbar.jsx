@@ -30,6 +30,7 @@ export default function Navbar({ onBookClick }) {
       </a>
 
       <nav className="nav-links" aria-label="Primary">
+        <a href="#reels">Reels</a>
         <a href="#spaces">The Spaces</a>
         <a href="#gallery">Photos</a>
         <a href="#food">Food & Menu</a>

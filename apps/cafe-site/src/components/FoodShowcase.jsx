@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Clock, Gamepad2 } from 'lucide-react';
+import { Clock } from 'lucide-react';
 import { gsap, useGSAP } from '../lib/gsap';
 import { MENU_CATEGORIES, REAL_DISHES } from '../data/cafeData';
 
@@ -78,19 +78,6 @@ export default function FoodShowcase() {
               <p>
                 Ask for our Happy Hours combo cards on pizzas, shakes, and patisserie slices when
                 you walk in during afternoon slots.
-              </p>
-            </div>
-          </div>
-
-          <div className="perk-card perk-bamboo">
-            <div className="perk-icon">
-              <Gamepad2 size={22} />
-            </div>
-            <div>
-              <h4 className="serif">Xbox Corner — FIFA, UFC & More</h4>
-              <p>
-                Challenge your friends between slices. Mention “Xbox Access” when booking your table
-                so we keep it ready.
               </p>
             </div>
           </div>

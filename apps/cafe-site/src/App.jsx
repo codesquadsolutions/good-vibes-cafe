@@ -3,6 +3,7 @@ import { ScrollTrigger } from './lib/gsap';
 import { captureUtmParams, initAdTracking } from './lib/tracking';
 import Navbar from './components/Navbar';
 import HeroStage from './components/HeroStage';
+import InstagramReels from './components/InstagramReels';
 import SpaceWalkthrough from './components/SpaceWalkthrough';
 import RealPhotoGallery from './components/RealPhotoGallery';
 import FoodShowcase from './components/FoodShowcase';
@@ -17,7 +18,6 @@ const TICKER_ITEMS = [
   'Private Celebration Hall (6–35 Guests)',
   'Fairy-Light Brick Terrace',
   'Daily Happy Hours',
-  'Xbox Corner · FIFA & UFC',
   'Jain Food Available',
   'Bhogadi Main Road, Mysuru · Open 12 PM – 10 PM',
 ];
@@ -65,6 +65,7 @@ export default function App() {
           </div>
         </div>
 
+        <InstagramReels />
         <SpaceWalkthrough onSelectSpace={jumpToBooking} />
         <RealPhotoGallery />
         <FoodShowcase />

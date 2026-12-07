@@ -1,0 +1,130 @@
+.reels-section {
+  /* Instagram embed chrome sizes at ~250–320px card width */
+  --reel-chrome-top: 54px;
+  --reel-chrome-bottom: 320px;
+  --reel-embed-height: 700px;
+  padding-bottom: clamp(3rem, 6vh, 5rem);
+  background:
+    radial-gradient(ellipse 70% 55% at 12% 0%, rgba(245, 196, 0, 0.12), transparent 55%),
+    radial-gradient(ellipse 55% 45% at 88% 100%, rgba(184, 74, 45, 0.16), transparent 50%),
+    var(--espresso);
+}
+
+.reels-section .section-head {
+  margin-bottom: 1.75rem;
+}
+
+.reels-head-actions {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  max-width: 44ch;
+}
+
+.reels-profile-btn {
+  padding: 0.72rem 1.25rem;
+}
+
+.reels-rail {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(250px, 290px);
+  gap: 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: var(--gutter);
+  padding: 0.35rem var(--gutter) 1rem;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 196, 0, 0.45) transparent;
+}
+
+.reels-rail::-webkit-scrollbar {
+  height: 6px;
+}
+
+.reels-rail::-webkit-scrollbar-thumb {
+  background: rgba(245, 196, 0, 0.4);
+  border-radius: 999px;
+}
+
+.reel-frame {
+  margin: 0;
+  scroll-snap-align: start;
+}
+
+/*
+  Clip Instagram's header + footer. The iframe keeps its natural embed height;
+  only the middle video band is visible, and clicks still hit the play control.
+*/
+.reel-crop {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: calc(var(--reel-embed-height) - var(--reel-chrome-top) - var(--reel-chrome-bottom));
+  border-radius: var(--radius-md);
+  background: #000;
+  isolation: isolate;
+}
+
+.reel-crop iframe,
+.reel-skeleton {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border: 0;
+  background: #000;
+}
+
+.reel-crop iframe {
+  top: calc(var(--reel-chrome-top) * -1);
+  height: var(--reel-embed-height);
+  pointer-events: auto;
+}
+
+.reel-skeleton {
+  inset: 0;
+  height: 100%;
+  background:
+    linear-gradient(
+      110deg,
+      rgba(247, 242, 232, 0.05) 25%,
+      rgba(247, 242, 232, 0.12) 37%,
+      rgba(247, 242, 232, 0.05) 63%
+    );
+  background-size: 200% 100%;
+  animation: reel-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes reel-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reel-skeleton {
+    animation: none;
+  }
+}
+
+@media (min-width: 1100px) {
+  .reels-section {
+    --reel-embed-height: 780px;
+    --reel-chrome-top: 58px;
+    --reel-chrome-bottom: 340px;
+  }
+
+  .reels-rail {
+    width: min(100% - var(--gutter) * 2, var(--max-w));
+    margin-inline: auto;
+    padding-inline: 0;
+    grid-auto-columns: minmax(0, 1fr);
+    overflow: visible;
+    scroll-snap-type: none;
+  }
+}

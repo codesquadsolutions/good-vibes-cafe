@@ -66,7 +66,7 @@ model Booking {
   customerName  String        @map("customer_name")
   customerPhone String        @map("customer_phone")
   occasionNotes String?       @map("occasion_notes")
-  addons        Json?         // string[] e.g. ["Table Decor", "Birthday Cake", "Xbox Access"]
+  addons        Json?         // string[] e.g. ["Table Decor", "Birthday Cake", "Coffee Refills"]
   adminNotes    String?       @map("admin_notes")
   utmSource     String?       @map("utm_source")
   utmCampaign   String?       @map("utm_campaign")

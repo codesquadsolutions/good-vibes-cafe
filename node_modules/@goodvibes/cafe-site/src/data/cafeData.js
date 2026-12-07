@@ -20,6 +20,8 @@ export const CAFE_INFO = {
   openHour: 12, // 12:00 PM IST
   closeHour: 22, // 10:00 PM IST
   hoursLabel: '12:00 PM – 10:00 PM · Open Daily',
+  instagramHandle: 'madan.shaiva',
+  instagramUrl: 'https://www.instagram.com/madan.shaiva/',
 };
 
 export function isCafeOpenNow() {
@@ -82,15 +84,42 @@ export const REAL_PHOTOS = [
   },
 ];
 
+export const INSTAGRAM_REELS = [
+  {
+    id: 'DgWUHM_zWRK',
+    url: 'https://www.instagram.com/reel/DgWUHM_zWRK/',
+    embedUrl: 'https://www.instagram.com/reel/DgWUHM_zWRK/embed',
+    title: 'Good Vibes Cafe Instagram reel',
+  },
+  {
+    id: 'DcTY8KkSCat',
+    url: 'https://www.instagram.com/reel/DcTY8KkSCat/',
+    embedUrl: 'https://www.instagram.com/reel/DcTY8KkSCat/embed',
+    title: 'Good Vibes Cafe Instagram reel',
+  },
+  {
+    id: 'DeCJjzsM1E7',
+    url: 'https://www.instagram.com/reel/DeCJjzsM1E7/',
+    embedUrl: 'https://www.instagram.com/reel/DeCJjzsM1E7/embed',
+    title: 'Good Vibes Cafe Instagram reel',
+  },
+  {
+    id: 'DaknvHEJ685',
+    url: 'https://www.instagram.com/reel/DaknvHEJ685/',
+    embedUrl: 'https://www.instagram.com/reel/DaknvHEJ685/embed',
+    title: 'Good Vibes Cafe Instagram reel',
+  },
+];
+
 export const SPACES = [
   {
     slug: 'yellow-hall',
     index: '01',
     name: 'The Yellow Hall & Counter',
-    mood: 'Sunlit · Patisserie · Xbox Corner',
+    mood: 'Sunlit · Patisserie · Counter Seating',
     capacity: 'Up to 20 guests',
     description:
-      'Saffron-yellow walls, tall vintage Mysuru windows, freshly baked cakes in the glass counter, Happy Hours specials, and our Xbox gaming board.',
+      'Saffron-yellow walls, tall vintage Mysuru windows, freshly baked cakes in the glass counter, and Happy Hours specials.',
     mainImg: '/media/real/real-4-1600.webp',
     mainImgSmall: '/media/real/real-4-800.webp',
     secondaryImg: '/media/real/real-3-800.webp',
@@ -423,7 +452,6 @@ export const BOOKING_ADDONS = [
   'Table Decor',
   'Birthday Cake',
   'Group Combo Menu',
-  'Xbox Access',
   'Coffee Refills',
   'Jain Food Required',
 ];
