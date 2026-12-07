@@ -7,6 +7,7 @@ Monorepo: `apps/api` · `apps/cafe-site` · `apps/admin`
 | API | https://api.cafegoodvibes.in |
 | Site | https://cafegoodvibes.in / Firebase `good-vibes-cafe-mys` |
 | Admin | https://good-vibes-cafe-admin.web.app |
+| Order (QR) | https://order.cafegoodvibes.in / Firebase `good-vibes-cafe-order` |
 
 ---
 
@@ -78,11 +79,13 @@ One-time:
 firebase login
 firebase use good-vibes-cafe-mys
 firebase hosting:sites:create good-vibes-cafe-admin
+firebase hosting:sites:create good-vibes-cafe-order
 firebase target:apply hosting site good-vibes-cafe-mys
 firebase target:apply hosting admin good-vibes-cafe-admin
+firebase target:apply hosting order good-vibes-cafe-order
 ```
 
-Build + deploy both (uses `VITE_API_URL` from root `.env`):
+Build + deploy site + admin (uses `VITE_API_URL` from root `.env`):
 
 ```bash
 # ensure: VITE_API_URL="https://api.cafegoodvibes.in"
@@ -94,7 +97,10 @@ Deploy separately:
 ```bash
 npm run deploy:site
 npm run deploy:admin
+npm run deploy:order
 ```
+
+Custom domain for QR ordering: attach `order.cafegoodvibes.in` to hosting site `good-vibes-cafe-order`, then add that origin to VPS `CORS_ORIGIN`.
 
 ---
 
@@ -183,7 +189,7 @@ dig +short api.cafegoodvibes.in @1.1.1.1
 Must include site + admin Firebase origins, e.g.:
 
 ```bash
-CORS_ORIGIN="https://cafegoodvibes.in,https://www.cafegoodvibes.in,https://good-vibes-cafe-mys.web.app,https://good-vibes-cafe-mys.firebaseapp.com,https://good-vibes-cafe-admin.web.app,https://good-vibes-cafe-admin.firebaseapp.com,http://localhost:5181,http://localhost:5182"
+CORS_ORIGIN="https://cafegoodvibes.in,https://www.cafegoodvibes.in,https://order.cafegoodvibes.in,https://good-vibes-cafe-mys.web.app,https://good-vibes-cafe-mys.firebaseapp.com,https://good-vibes-cafe-admin.web.app,https://good-vibes-cafe-admin.firebaseapp.com,https://good-vibes-cafe-order.web.app,https://good-vibes-cafe-order.firebaseapp.com,http://localhost:5181,http://localhost:5182,http://localhost:5183"
 ```
 
 Then recreate API only (command above).

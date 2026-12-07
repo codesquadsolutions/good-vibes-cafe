@@ -146,4 +146,17 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+  tableSessions: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') q.set(k, v);
+    });
+    const qs = q.toString();
+    return request(`/api/admin/sessions${qs ? `?${qs}` : ''}`);
+  },
+  updateTableSession: (id, data) =>
+    request(`/api/admin/sessions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
 };

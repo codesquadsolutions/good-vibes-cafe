@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Ban, CircleDollarSign, Printer, RefreshCw, ShoppingBag } from 'lucide-react';
 import { adminApi } from './lib/api';
+import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
 
 /** Mirrors booking-app catalog keys for 86 board */
 const CATALOG = [
@@ -39,30 +40,9 @@ function modeLabel(mode, tableNumber) {
   return mode;
 }
 
-function printTicket(order) {
-  const lines = (order.items || [])
-    .map(
-      (item) =>
-        `<tr><td>${item.quantity}×</td><td>${item.name}</td><td style="text-align:right">${money(item.lineTotal)}</td></tr>`,
-    )
-    .join('');
-  const html = `<!doctype html><html><head><title>Order ${order.number}</title>
-    <style>body{font-family:ui-monospace,Menlo,Consolas,monospace;padding:16px}h1{font-size:20px;margin:0 0 8px}table{width:100%;border-collapse:collapse}td{padding:4px 0}.foot{margin-top:12px;font-weight:700;display:flex;justify-content:space-between}</style></head><body>
-    <h1>Order #${order.number}</h1>
-    <p>${modeLabel(order.mode, order.tableNumber)} · ${order.customerName}</p>
-    <table>${lines}</table>
-    <div class="foot"><span>Total</span><span>${money(order.total)}</span></div>
-    <script>window.onload=()=>{window.print();setTimeout(()=>window.close(),300)}</script>
-    </body></html>`;
-  const w = window.open('', '_blank', 'noopener,noreferrer,width=420,height=640');
-  if (!w) return;
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
-}
-
 export default function OrdersPanel({ onError }) {
   const [orders, setOrders] = useState([]);
+  const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState(null);
   const [holds, setHolds] = useState({});
   const [status, setStatus] = useState('ALL');
@@ -74,7 +54,7 @@ export default function OrdersPanel({ onError }) {
   const load = async () => {
     try {
       setLoading(true);
-      const [ordersRes, statsRes, holdsRes] = await Promise.all([
+      const [ordersRes, statsRes, holdsRes, sessionsRes] = await Promise.all([
         adminApi.foodOrders({
           status: status === 'ALL' ? '' : status,
           q,
@@ -82,9 +62,11 @@ export default function OrdersPanel({ onError }) {
         }),
         adminApi.orderStats(),
         adminApi.catalogHolds(),
+        adminApi.tableSessions({ status: 'active' }),
       ]);
       setOrders(ordersRes.orders || []);
       setStats(statsRes);
+      setSessions(sessionsRes.sessions || []);
       const map = {};
       (holdsRes.holds || []).forEach((h) => {
         map[h.key] = h;
@@ -118,6 +100,15 @@ export default function OrdersPanel({ onError }) {
     }
   };
 
+  const setSessionStatus = async (session, next) => {
+    try {
+      await adminApi.updateTableSession(session.id, { status: next });
+      await load();
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not update table tab');
+    }
+  };
+
   const toggleHold = async (item) => {
     const currentlyHeld = Boolean(holds[item.key]?.held);
     setSavingHold(item.key);
@@ -143,7 +134,7 @@ export default function OrdersPanel({ onError }) {
             <ShoppingBag size={22} style={{ marginRight: 8, verticalAlign: '-4px' }} />
             Orders
           </h1>
-          <p>Manager view — today’s food tickets, cancel / serve, and 86 the QR menu.</p>
+          <p>Manager view — open table tabs, kitchen tickets, and 86 the QR menu.</p>
         </div>
         <div className="stage-actions">
           <button type="button" className="btn btn-ghost" onClick={load}>
@@ -164,15 +155,15 @@ export default function OrdersPanel({ onError }) {
         <div className="stat-card">
           <ShoppingBag size={18} />
           <div>
-            <strong>{stats?.todayOrders ?? '—'}</strong>
-            <span>Orders today</span>
+            <strong>{stats?.openTabs ?? sessions.length}</strong>
+            <span>Open tabs</span>
           </div>
         </div>
         <div className="stat-card">
           <Ban size={18} />
           <div>
-            <strong>{stats?.activeKitchen ?? '—'}</strong>
-            <span>In kitchen</span>
+            <strong>{stats?.billsRequested ?? '—'}</strong>
+            <span>Bills requested</span>
           </div>
         </div>
         <div className="stat-card">
@@ -183,6 +174,61 @@ export default function OrdersPanel({ onError }) {
           </div>
         </div>
       </div>
+
+      {sessions.length > 0 ? (
+        <div className="open-tabs-strip">
+          <h2 className="label" style={{ margin: '0 0 10px' }}>Open table tabs</h2>
+          <div className="open-tabs-grid">
+            {sessions.map((session) => (
+              <article
+                key={session.id}
+                className={`open-tab-card ${session.status === 'bill_requested' ? 'bill' : ''}`}
+              >
+                <div className="ticket-top">
+                  <strong>Table {session.tableNumber}</strong>
+                  <span className={`status-pill ${session.status === 'bill_requested' ? 'ready' : 'sent'}`}>
+                    {session.status === 'bill_requested' ? 'Bill requested' : 'Open'}
+                  </span>
+                </div>
+                <div className="muted">{session.code} · {session.roundCount} round{session.roundCount === 1 ? '' : 's'}</div>
+                <div style={{ margin: '8px 0', fontWeight: 700 }}>{money(session.billTotal)}</div>
+                <div className="muted" style={{ marginBottom: 10 }}>
+                  {session.customerName || 'Guest'} · +91 {session.customerPhone || '—'}
+                </div>
+                <div className="ticket-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    title="Print bill"
+                    onClick={() => printTableSessionBill(session)}
+                  >
+                    <Printer size={15} />
+                  </button>
+                  {session.status === 'bill_requested' ? (
+                    <button
+                      type="button"
+                      className="btn btn-dark"
+                      onClick={() => {
+                        printTableSessionBill(session, { paidBy: 'Counter' });
+                        setSessionStatus(session, 'paid');
+                      }}
+                    >
+                      Mark paid
+                    </button>
+                  ) : (
+                    <button type="button" className="btn btn-outline" onClick={() => setSessionStatus(session, 'bill_requested')}>
+                      Request bill
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-ghost" onClick={() => setSessionStatus(session, 'closed')}>
+                    Close tab
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="orders-layout">
         <div className="orders-main">
@@ -245,7 +291,10 @@ export default function OrdersPanel({ onError }) {
                         <div>{order.customerName}</div>
                         <div className="muted">+91 {order.customerPhone}</div>
                       </td>
-                      <td>{modeLabel(order.mode, order.tableNumber)}</td>
+                      <td>
+                        {modeLabel(order.mode, order.tableNumber)}
+                        {order.round ? <div className="muted">Round {order.round}{order.session?.code ? ` · ${order.session.code}` : ''}</div> : null}
+                      </td>
                       <td>
                         {(order.items || []).slice(0, 3).map((item) => (
                           <div key={item.id}>{item.quantity}× {item.name}</div>
@@ -257,7 +306,7 @@ export default function OrdersPanel({ onError }) {
                       <td>{money(order.total)}</td>
                       <td><span className={`status-pill ${order.status}`}>{order.status}</span></td>
                       <td className="row-actions">
-                        <button type="button" className="btn btn-ghost btn-icon" onClick={() => printTicket(order)} title="Print">
+                        <button type="button" className="btn btn-ghost btn-icon" onClick={() => printKitchenTicket(order)} title="Print">
                           <Printer size={15} />
                         </button>
                         {order.status === 'sent' || order.status === 'preparing' ? (

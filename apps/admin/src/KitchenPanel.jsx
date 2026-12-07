@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, ChefHat, Printer, Volume2 } from 'lucide-react';
 import { adminApi } from './lib/api';
+import { printKitchenTicket } from './lib/printReceipt';
 
 const STATUS_FLOW = {
   sent: { next: 'preparing', label: 'Start preparing' },
@@ -12,11 +13,15 @@ function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 }
 
-function modeLabel(mode, tableNumber) {
-  if (mode === 'dine') return `Table ${tableNumber || '?'}`;
-  if (mode === 'pickup') return 'Pickup';
-  if (mode === 'delivery') return 'Delivery';
-  return mode;
+function modeLabel(order) {
+  if (order.mode === 'dine') {
+    const round = order.round ? ` · Round ${order.round}` : '';
+    const code = order.session?.code ? ` · ${order.session.code}` : '';
+    return `Table ${order.tableNumber || '?'}${round}${code}`;
+  }
+  if (order.mode === 'pickup') return 'Pickup';
+  if (order.mode === 'delivery') return 'Delivery';
+  return order.mode;
 }
 
 function ageLabel(iso) {
@@ -49,34 +54,6 @@ function playChime() {
   } catch {
     /* ignore */
   }
-}
-
-function printTicket(order) {
-  const lines = (order.items || [])
-    .map(
-      (item) =>
-        `<tr><td>${item.quantity}×</td><td>${item.name}${item.description ? `<div style="font-size:11px;opacity:.75">${item.description}</div>` : ''}</td><td style="text-align:right">${money(item.lineTotal)}</td></tr>`,
-    )
-    .join('');
-  const html = `<!doctype html><html><head><title>Order ${order.number}</title>
-    <style>
-      body{font-family:ui-monospace,Menlo,Consolas,monospace;padding:16px;color:#111}
-      h1{font-size:22px;margin:0 0 4px} .meta{margin:0 0 12px;font-size:13px}
-      table{width:100%;border-collapse:collapse;font-size:13px}
-      td{padding:4px 0;vertical-align:top} .foot{margin-top:12px;font-weight:700;display:flex;justify-content:space-between}
-      @media print{body{padding:0}}
-    </style></head><body>
-    <h1>Order #${order.number}</h1>
-    <p class="meta">${modeLabel(order.mode, order.tableNumber)} · ${order.customerName} · +91 ${order.customerPhone}</p>
-    <table>${lines}</table>
-    <div class="foot"><span>Total</span><span>${money(order.total)}</span></div>
-    <script>window.onload=()=>{window.print();setTimeout(()=>window.close(),300)}</script>
-    </body></html>`;
-  const w = window.open('', '_blank', 'noopener,noreferrer,width=420,height=640');
-  if (!w) return;
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
 }
 
 export default function KitchenPanel({ onError }) {
@@ -193,7 +170,7 @@ export default function KitchenPanel({ onError }) {
                         <strong>#{order.number}</strong>
                         <span className="age">{ageLabel(order.createdAt)}</span>
                       </div>
-                      <div className="ticket-mode">{modeLabel(order.mode, order.tableNumber)}</div>
+                      <div className="ticket-mode">{modeLabel(order)}</div>
                       <div className="ticket-guest">{order.customerName}</div>
                       <ul className="ticket-items">
                         {order.items.map((item) => (
@@ -209,7 +186,7 @@ export default function KitchenPanel({ onError }) {
                       <div className="ticket-foot">
                         <span>{money(order.total)}</span>
                         <div className="ticket-actions">
-                          <button type="button" className="btn btn-ghost btn-icon" onClick={() => printTicket(order)} title="Print ticket">
+                          <button type="button" className="btn btn-ghost btn-icon" onClick={() => printKitchenTicket(order)} title="Print ticket">
                             <Printer size={15} />
                           </button>
                           {action ? (

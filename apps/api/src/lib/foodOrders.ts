@@ -1,4 +1,4 @@
-import { FoodOrderMode, FoodOrderStatus, Prisma } from '@prisma/client';
+import { FoodOrderMode, FoodOrderStatus, Prisma, TableSessionStatus } from '@prisma/client';
 import { prisma } from './prisma';
 
 export const ACTIVE_KITCHEN_STATUSES: FoodOrderStatus[] = [
@@ -7,9 +7,17 @@ export const ACTIVE_KITCHEN_STATUSES: FoodOrderStatus[] = [
   FoodOrderStatus.READY,
 ];
 
-export function serializeFoodOrder(
-  order: Prisma.FoodOrderGetPayload<{ include: { items: true } }>,
-) {
+export const ACTIVE_SESSION_STATUSES: TableSessionStatus[] = [
+  TableSessionStatus.OPEN,
+  TableSessionStatus.BILL_REQUESTED,
+];
+
+type OrderWithItems = Prisma.FoodOrderGetPayload<{ include: { items: true } }>;
+type SessionWithOrders = Prisma.TableSessionGetPayload<{
+  include: { orders: { include: { items: true } } };
+}>;
+
+export function serializeFoodOrder(order: OrderWithItems & { session?: { id: string; code: string; status: TableSessionStatus } | null }) {
   return {
     id: order.id,
     number: order.number,
@@ -21,6 +29,15 @@ export function serializeFoodOrder(
     address: order.address,
     total: order.total,
     adminNotes: order.adminNotes,
+    sessionId: order.sessionId,
+    round: order.round,
+    session: order.session
+      ? {
+          id: order.session.id,
+          code: order.session.code,
+          status: order.session.status.toLowerCase(),
+        }
+      : null,
     preparingAt: order.preparingAt?.toISOString() ?? null,
     readyAt: order.readyAt?.toISOString() ?? null,
     servedAt: order.servedAt?.toISOString() ?? null,
@@ -41,9 +58,91 @@ export function serializeFoodOrder(
   };
 }
 
+export function serializeTableSession(session: SessionWithOrders) {
+  const activeOrders = session.orders.filter((o) => o.status !== FoodOrderStatus.CANCELLED);
+  const billTotal = activeOrders.reduce((sum, o) => sum + o.total, 0);
+  return {
+    id: session.id,
+    code: session.code,
+    tableNumber: session.tableNumber,
+    status: session.status.toLowerCase(),
+    customerName: session.customerName,
+    customerPhone: session.customerPhone,
+    billTotal,
+    roundCount: activeOrders.length,
+    billRequestedAt: session.billRequestedAt?.toISOString() ?? null,
+    paidAt: session.paidAt?.toISOString() ?? null,
+    closedAt: session.closedAt?.toISOString() ?? null,
+    createdAt: session.createdAt.toISOString(),
+    updatedAt: session.updatedAt.toISOString(),
+    orders: session.orders
+      .slice()
+      .sort((a, b) => (a.round || 0) - (b.round || 0) || a.createdAt.getTime() - b.createdAt.getTime())
+      .map((order) => serializeFoodOrder(order)),
+  };
+}
+
 export async function nextFoodOrderNumber(tx: Prisma.TransactionClient = prisma) {
   const last = await tx.foodOrder.aggregate({ _max: { number: true } });
   return (last._max.number || 356) + 1;
+}
+
+function sessionCode(tableNumber: number) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return `T${tableNumber}-${suffix}`;
+}
+
+export async function ensureDineSession(
+  tx: Prisma.TransactionClient,
+  opts: { tableNumber: number; customerName: string; customerPhone: string },
+) {
+  const existing = await tx.tableSession.findFirst({
+    where: {
+      tableNumber: opts.tableNumber,
+      status: { in: ACTIVE_SESSION_STATUSES },
+    },
+    orderBy: { createdAt: 'desc' },
+    include: { orders: { include: { items: true } } },
+  });
+
+  if (existing) {
+    // New round after bill request re-opens the tab for kitchen
+    const patch: Prisma.TableSessionUpdateInput = {
+      customerName: opts.customerName,
+      customerPhone: opts.customerPhone,
+    };
+    if (existing.status === TableSessionStatus.BILL_REQUESTED) {
+      patch.status = TableSessionStatus.OPEN;
+      patch.billRequestedAt = null;
+    }
+    return tx.tableSession.update({
+      where: { id: existing.id },
+      data: patch,
+      include: { orders: { include: { items: true } } },
+    });
+  }
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const code = sessionCode(opts.tableNumber);
+    try {
+      return await tx.tableSession.create({
+        data: {
+          code,
+          tableNumber: opts.tableNumber,
+          status: TableSessionStatus.OPEN,
+          customerName: opts.customerName,
+          customerPhone: opts.customerPhone,
+        },
+        include: { orders: { include: { items: true } } },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue;
+      throw err;
+    }
+  }
+  throw new Error('Could not allocate a table session code');
 }
 
 export function parseFoodOrderMode(raw: string): FoodOrderMode | null {
@@ -64,6 +163,20 @@ export function parseFoodOrderStatus(raw: string): FoodOrderStatus | null {
     value === 'CANCELLED'
   ) {
     return value as FoodOrderStatus;
+  }
+  return null;
+}
+
+export function parseTableSessionStatus(raw: string): TableSessionStatus | null {
+  const value = String(raw || '').trim().toUpperCase();
+  if (
+    value === 'OPEN' ||
+    value === 'BILL_REQUESTED' ||
+    value === 'PAID' ||
+    value === 'CLOSED' ||
+    value === 'CANCELLED'
+  ) {
+    return value as TableSessionStatus;
   }
   return null;
 }
@@ -109,6 +222,12 @@ export function cafeToday(): string {
 }
 
 export function startOfCafeDayUtc(dateYmd = cafeToday()): Date {
-  // Midnight IST = previous day 18:30 UTC
   return new Date(`${dateYmd}T00:00:00+05:30`);
 }
+
+export const sessionInclude = {
+  orders: {
+    include: { items: true },
+    orderBy: [{ round: 'asc' as const }, { createdAt: 'asc' as const }],
+  },
+};

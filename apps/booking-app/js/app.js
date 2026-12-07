@@ -1,6 +1,6 @@
 /* ------------------------------------------------------------------
    Good Vibes Cafe - QR table ordering app
-   Pages (hash routes):  #/menu  #/build[/preset]  #/cart  #/order/:no  #/account
+   Pages (hash routes):  #/menu  #/build[/preset]  #/cart  #/order/:no  #/tab/:code  #/account
 ------------------------------------------------------------------- */
 (function () {
   'use strict';
@@ -10,7 +10,7 @@
   const KEY = 'gvc.v1';
 
   /* ---------------- state ---------------- */
-  const defaults = { cart: [], orders: [], table: null, mode: null, name: '', phone: '', address: '', counter: 356 };
+  const defaults = { cart: [], orders: [], table: null, mode: null, name: '', phone: '', address: '', counter: 356, sessionId: null, sessionCode: null };
   let S = Object.assign({}, defaults);
   try { S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* ignore */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
@@ -60,10 +60,37 @@
       address: remote.address || '',
       status: remote.status,
       cancelledAt: remote.cancelledAt ? Date.parse(remote.cancelledAt) : null,
+      sessionId: remote.sessionId || (remote.session && remote.session.id) || null,
+      sessionCode: remote.session && remote.session.code ? remote.session.code : base.sessionCode || null,
+      round: remote.round || null,
       notify: base.notify || false,
       readyNotified: base.readyNotified || false,
       server: true,
     });
+  }
+
+  function rememberSession(session) {
+    if (!session) return;
+    S.sessionId = session.id;
+    S.sessionCode = session.code;
+    if (session.tableNumber) S.table = session.tableNumber;
+    save();
+  }
+
+  function mapServerSession(remote) {
+    return {
+      id: remote.id,
+      code: remote.code,
+      tableNumber: remote.tableNumber,
+      status: remote.status,
+      customerName: remote.customerName,
+      customerPhone: remote.customerPhone,
+      billTotal: remote.billTotal,
+      roundCount: remote.roundCount,
+      billRequestedAt: remote.billRequestedAt,
+      createdAt: remote.createdAt,
+      orders: (remote.orders || []).map((o) => mapServerOrder(o)),
+    };
   }
 
   function upsertLocalOrder(order) {
@@ -579,11 +606,11 @@
         <div class="field"><label for="f-phone">Phone</label><input class="input" id="f-phone" type="tel" inputmode="tel" placeholder="10-digit mobile number" autocomplete="tel" value="${esc(S.phone)}"></div>
         ${S.mode === 'dine' ? `<div class="field"><label for="f-table">Table</label><select class="input" id="f-table"><option value="">Select your table</option>${Array.from({ length: C.tables }, (_, i) => `<option value="${i + 1}"${S.table === i + 1 ? ' selected' : ''}>Table ${i + 1}</option>`).join('')}</select></div>` : ''}
         ${S.mode === 'delivery' ? `<div class="field"><label for="f-addr">Delivery address</label><input class="input" id="f-addr" placeholder="House no., street, landmark" autocomplete="street-address" value="${esc(S.address)}"></div>` : ''}
-        <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter or on delivery.</p>
+        <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter${S.mode === 'dine' ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.</p>
         <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartTotal())}</span></div><div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
       </div>`;
       if (!dock) { dock = document.createElement('div'); dock.className = 'dock'; pageEl().appendChild(dock); }
-      dock.innerHTML = `<button class="cta live" id="place"><span>Place order</span><span class="r">${money(cartTotal())}</span></button>`;
+      dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' ? 'Add to table tab' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
     }
     draw();
 
@@ -674,12 +701,17 @@
           readyNotified: false,
           items: S.cart.map((l) => Object.assign({}, l)),
         });
+        if (data.session) rememberSession(data.session);
         S.counter = Math.max(S.counter, order.no);
         upsertLocalOrder(order);
         S.cart = [];
         save();
         if (navigator.vibrate) navigator.vibrate(40);
-        go('/order/' + order.no, true);
+        if (order.mode === 'dine' && (S.sessionCode || order.sessionCode)) {
+          go('/tab/' + (S.sessionCode || order.sessionCode), true);
+        } else {
+          go('/order/' + order.no, true);
+        }
       } catch (err) {
         if (err && err.status === 409 && err.body && err.body.soldOut) {
           err.body.soldOut.forEach((k) => soldOut.add(k));
@@ -708,7 +740,7 @@
       `<div class="track">
         <button class="icon-btn close" data-act="menu" aria-label="Close">${I.close}</button>
         <div class="order-no">No. ${o.no}</div>
-        <div class="order-sub">${modeLine}</div>
+        <div class="order-sub">${modeLine}${o.sessionCode || S.sessionCode ? ` · <button class="link-btn" data-act="tab" style="display:inline;padding:0;margin:0">Open table tab</button>` : ''}</div>
         <h1 class="title" id="t-title"></h1>
         <p class="lead" id="t-lead"></p>
         <div class="when" id="t-when"></div>
@@ -805,26 +837,164 @@
   }
 
   /* =================================================================
+     TABLE TAB (dine-in session)
+  ================================================================= */
+  function pageTab(code) {
+    const key = code || S.sessionCode;
+    if (!key) { go('/account', true); return; }
+
+    const el = mount(
+      `<div class="track tab-page">
+        <button class="icon-btn close" data-act="menu" aria-label="Close">${I.close}</button>
+        <div class="order-no" id="tab-code">…</div>
+        <div class="order-sub" id="tab-sub">Loading your table tab…</div>
+        <h1 class="title" id="tab-title">Your <em>table tab</em></h1>
+        <p class="lead" id="tab-lead"></p>
+        <div class="when" id="tab-when"></div>
+        <div id="tab-banner"></div>
+        <div class="receipt" id="tab-rounds"></div>
+        <div class="meta" id="tab-meta"></div>
+      </div>`,
+      `<div class="dock with-nav" id="tab-dock" style="display:none">
+         <button class="cta live" id="tab-bill"><span>Request bill</span><span class="r" id="tab-total"></span></button>
+         <button class="cta" id="tab-more" style="justify-content:center;margin-top:8px">Order more</button>
+       </div>`,
+      { nav: 'account' }
+    );
+
+    let session = null;
+    let lastStamp = '';
+
+    function render() {
+      if (!session) return;
+      rememberSession(session);
+      const active = (session.orders || []).filter((o) => statusOf(o) !== 'cancelled');
+      const bill = session.billTotal != null ? session.billTotal : active.reduce((n, o) => n + o.total, 0);
+      const billRequested = session.status === 'bill_requested';
+      const closed = session.status === 'paid' || session.status === 'closed';
+
+      $('#tab-code', el).textContent = session.code;
+      $('#tab-sub', el).textContent = `Table ${session.tableNumber} · ${active.length} round${active.length === 1 ? '' : 's'}`;
+      $('#tab-title', el).innerHTML = closed
+        ? 'Tab <em>closed</em>'
+        : billRequested
+          ? 'Bill <em>requested</em>'
+          : 'Your <em>table tab</em>';
+      $('#tab-lead', el).textContent = closed
+        ? 'Thanks — pay at the counter if you haven’t already.'
+        : billRequested
+          ? 'Staff will bring your bill. You can still order more if you change your mind.'
+          : 'Kitchen gets each round as a ticket. One bill when you’re done.';
+      $('#tab-when', el).textContent = `Opened ${clock(Date.parse(session.createdAt))} · running total ${money(bill)}`;
+      $('#tab-banner', el).innerHTML = billRequested
+        ? '<div class="ready-banner show">🧾<div>Bill requested<span>Show this tab at the counter.</span></div></div>'
+        : closed
+          ? '<div class="ready-banner show">✅<div>Tab closed<span>See you next time.</span></div></div>'
+          : '';
+
+      $('#tab-rounds', el).innerHTML = active.length
+        ? active.map((o) => {
+            const st = statusOf(o);
+            const lines = o.items.map((l) => `${l.qty}× ${esc(l.name)}`).join(', ');
+            return `<button class="r round-row" data-order="${o.no}" type="button">
+              <span class="q">R${o.round || '—'}</span>
+              <div style="flex:1;min-width:0"><div class="nm">Ticket #${o.no} · ${STATUS_LABEL[st] || st}</div>
+              <div class="ds">${lines}</div></div>
+              <span class="p">${money(o.total)}</span>
+            </button>`;
+          }).join('') + `<div class="foot"><span>Tab total</span><span>${money(bill)}</span></div>`
+        : '<div class="empty" style="padding:18px 8px">No rounds yet.</div>';
+
+      $('#tab-meta', el).innerHTML = `<span>${esc(session.customerName || S.name || '')}</span><span>+91 ${esc(session.customerPhone || S.phone || '')}</span><span>Table ${session.tableNumber}</span>`;
+
+      const dock = $('#tab-dock');
+      const billBtn = $('#tab-bill');
+      const moreBtn = $('#tab-more');
+      if (dock) dock.style.display = closed && !active.length ? 'none' : '';
+      if (billBtn) {
+        billBtn.style.display = closed || !active.length ? 'none' : '';
+        billBtn.disabled = billRequested;
+        billBtn.innerHTML = billRequested
+          ? `<span>${I.check} Bill requested</span><span class="r">${money(bill)}</span>`
+          : `<span>Request bill</span><span class="r">${money(bill)}</span>`;
+      }
+      if (moreBtn) moreBtn.style.display = closed ? 'none' : '';
+      lastStamp = session.updatedAt || session.createdAt || '';
+    }
+
+    async function refresh() {
+      if (!API) return;
+      try {
+        const data = await API.getSession(key);
+        session = mapServerSession(data.session);
+        (session.orders || []).forEach((o) => upsertLocalOrder(o));
+        render();
+      } catch (err) {
+        $('#tab-lead', el).textContent = err && err.message ? err.message : 'Could not load tab';
+      }
+    }
+
+    refresh();
+    tick = refresh;
+
+    el.parentNode.addEventListener('click', async (e) => {
+      const ord = e.target.closest('[data-order]');
+      if (ord) return go('/order/' + ord.dataset.order);
+      if (e.target.closest('#tab-more') || e.target.closest('[data-act="menu"]')) return handleAct('menu');
+      if (e.target.closest('#tab-bill') && session && session.status !== 'bill_requested') {
+        try {
+          const data = await API.requestBill(session.id || session.code);
+          session = mapServerSession(data.session);
+          rememberSession(session);
+          render();
+          toast('Bill requested — staff will bring it');
+          if (navigator.vibrate) navigator.vibrate(40);
+        } catch (err) {
+          toast(err && err.message ? err.message : 'Could not request bill');
+        }
+        return;
+      }
+      const act = e.target.closest('[data-act]');
+      if (act) return handleAct(act.dataset.act);
+    });
+  }
+
+  /* =================================================================
      ACCOUNT
   ================================================================= */
   function pageAccount() {
-    const orders = S.orders.map(o => {
+    const otherOrders = S.orders.filter((o) => !(o.mode === 'dine' && (o.sessionCode || o.sessionId)));
+    const tabCard = S.sessionCode
+      ? `<button class="ord-card tab-card" data-tab="${esc(S.sessionCode)}"><span class="no">TAB</span><span class="mid"><b>Table ${S.table || '?'} · open tab</b><span>${esc(S.sessionCode)} · request bill when done</span></span><span class="status sent">Open</span></button>`
+      : '';
+
+    const orders = otherOrders.map(o => {
       const st = statusOf(o);
       return `<button class="ord-card" data-order="${o.no}"><span class="no">${o.no}</span><span class="mid"><b>${o.items.reduce((n, l) => n + l.qty, 0)} items \u00B7 ${money(o.total)}</b><span>${clock(o.createdAt)} \u00B7 ${{ pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' }[o.mode]}</span></span><span class="status ${st}">${STATUS_LABEL[st]}</span></button>`;
     }).join('');
+
     const el = mount(
       `${topbar(`<span class="brand">${esc(C.name)}</span>`, '', S.table ? `<span class="table-chip" style="margin-right:2px"><i></i>Table ${S.table}</span>` : '')}
        <div class="page-pad" style="padding-bottom:110px">
          <h1 class="title" style="margin:6px 0 4px">Your <em>account</em></h1>
-         <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Orders you place on this phone show up here.</p>
-         <div class="label">Recent orders</div>
-         ${orders || '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>'}
+         <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Dine-in rounds share one table tab. Pickup and delivery stay as single tickets.</p>
+         ${tabCard ? `<div class="label">Table tab</div>${tabCard}` : ''}
+         <div class="label">${tabCard ? 'Other tickets' : 'Recent orders'}</div>
+         ${orders || (!tabCard ? '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>' : '<p class="note">No pickup/delivery tickets on this phone.</p>')}
          <button class="link-btn" data-act="clear">Clear my saved details and orders</button>
        </div>`, '', { nav: 'account' }
     );
     el.parentNode.addEventListener('click', e => {
+      const tab = e.target.closest('[data-tab]');
+      if (tab) return go('/tab/' + tab.dataset.tab);
       const o = e.target.closest('[data-order]');
-      if (o) return go('/order/' + o.dataset.order);
+      if (o) {
+        const local = findOrder(o.dataset.order);
+        if (local && local.mode === 'dine' && (local.sessionCode || S.sessionCode)) {
+          return go('/tab/' + (local.sessionCode || S.sessionCode));
+        }
+        return go('/order/' + o.dataset.order);
+      }
       const act = e.target.closest('[data-act]');
       if (act && act.dataset.act !== 'clear') return handleAct(act.dataset.act);
       if (act && act.dataset.act === 'clear') {
@@ -846,6 +1016,7 @@
     if (a === 'cart') return go('/cart');
     if (a === 'menu') return go('/menu');
     if (a === 'account') return go('/account');
+    if (a === 'tab') return go('/tab/' + (S.sessionCode || ''));
     if (a === 'table') return tableSheet();
   }
   /* ---------------- ready notifications ---------------- */
@@ -859,8 +1030,10 @@
         const fresh = o.server || (Date.now() - o.createdAt) / 1000 < C.readyAfter + 90;
         if (!fresh) return;
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-        const onPage = location.hash === '#/order/' + o.no;
-        if (!onPage) toast(`\uD83C\uDF89 Order No. ${o.no} is ready! <u>View</u>`, { href: '/order/' + o.no, ms: 7000 });
+        const tabHref = o.sessionCode || S.sessionCode;
+        const href = o.mode === 'dine' && tabHref ? '/tab/' + tabHref : '/order/' + o.no;
+        const onPage = location.hash === '#' + href || location.hash === '#/order/' + o.no;
+        if (!onPage) toast(`\uD83C\uDF89 Order No. ${o.no} is ready! <u>View</u>`, { href, ms: 7000 });
         if (o.notify && 'Notification' in window && Notification.permission === 'granted') {
           try { new Notification(C.name + ' \u2013 order ready', { body: `Order No. ${o.no} is ready!` }); } catch (e) { /* ignore */ }
         }
@@ -886,6 +1059,7 @@
       case 'build': pageBuild(seg[1]); break;
       case 'cart': pageCart(); break;
       case 'order': pageTrack(seg[1]); break;
+      case 'tab': pageTab(seg[1]); break;
       case 'account': pageAccount(); break;
       default: pageMenu();
     }

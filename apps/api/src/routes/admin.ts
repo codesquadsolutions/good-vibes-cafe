@@ -1,14 +1,18 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { BookingStatus, BookingType, FoodOrderStatus, Prisma } from '@prisma/client';
+import { BookingStatus, BookingType, FoodOrderStatus, Prisma, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { adminAuthMiddleware, AuthedRequest, signAdminToken } from '../middleware/auth';
 import {
   ACTIVE_KITCHEN_STATUSES,
+  ACTIVE_SESSION_STATUSES,
   cafeToday,
   parseFoodOrderStatus,
+  parseTableSessionStatus,
   serializeFoodOrder,
+  serializeTableSession,
+  sessionInclude,
   startOfCafeDayUtc,
   statusTimestamps,
 } from '../lib/foodOrders';
@@ -158,11 +162,33 @@ const updateFoodOrderSchema = z.object({
   adminNotes: z.string().trim().max(500).nullable().optional(),
 });
 
+const updateTableSessionSchema = z.object({
+  status: z
+    .enum([
+      'OPEN',
+      'BILL_REQUESTED',
+      'PAID',
+      'CLOSED',
+      'CANCELLED',
+      'open',
+      'bill_requested',
+      'paid',
+      'closed',
+      'cancelled',
+    ])
+    .optional(),
+});
+
 const catalogHoldSchema = z.object({
   key: z.string().trim().min(1).max(80),
   name: z.string().trim().min(1).max(140),
   held: z.boolean(),
 });
+
+const orderWithSessionInclude = {
+  items: true,
+  session: { select: { id: true, code: true, status: true } },
+} as const;
 
 router.post('/login', async (req, res, next) => {
   try {
@@ -1080,7 +1106,7 @@ router.get('/orders/kitchen', async (_req, res, next) => {
   try {
     const orders = await prisma.foodOrder.findMany({
       where: { status: { in: ACTIVE_KITCHEN_STATUSES } },
-      include: { items: true },
+      include: orderWithSessionInclude,
       orderBy: [{ createdAt: 'asc' }],
     });
     res.json({
@@ -1104,20 +1130,30 @@ router.get('/orders/stats', async (_req, res, next) => {
       createdAt: { gte: dayStart, lt: dayEnd },
     };
 
-    const [todayOrders, activeKitchen, cancelledToday, revenueAgg] = await Promise.all([
-      prisma.foodOrder.count({ where: whereToday }),
-      prisma.foodOrder.count({ where: { status: { in: ACTIVE_KITCHEN_STATUSES } } }),
-      prisma.foodOrder.count({
-        where: { ...whereToday, status: FoodOrderStatus.CANCELLED },
-      }),
-      prisma.foodOrder.aggregate({
-        where: {
-          ...whereToday,
-          status: { in: [FoodOrderStatus.READY, FoodOrderStatus.SERVED, FoodOrderStatus.PREPARING, FoodOrderStatus.SENT] },
-        },
-        _sum: { total: true },
-      }),
-    ]);
+    const [todayOrders, activeKitchen, cancelledToday, revenueAgg, openTabs, billsRequested] =
+      await Promise.all([
+        prisma.foodOrder.count({ where: whereToday }),
+        prisma.foodOrder.count({ where: { status: { in: ACTIVE_KITCHEN_STATUSES } } }),
+        prisma.foodOrder.count({
+          where: { ...whereToday, status: FoodOrderStatus.CANCELLED },
+        }),
+        prisma.foodOrder.aggregate({
+          where: {
+            ...whereToday,
+            status: {
+              in: [
+                FoodOrderStatus.READY,
+                FoodOrderStatus.SERVED,
+                FoodOrderStatus.PREPARING,
+                FoodOrderStatus.SENT,
+              ],
+            },
+          },
+          _sum: { total: true },
+        }),
+        prisma.tableSession.count({ where: { status: { in: ACTIVE_SESSION_STATUSES } } }),
+        prisma.tableSession.count({ where: { status: TableSessionStatus.BILL_REQUESTED } }),
+      ]);
 
     const byStatus = await prisma.foodOrder.groupBy({
       by: ['status'],
@@ -1132,6 +1168,8 @@ router.get('/orders/stats', async (_req, res, next) => {
       activeKitchen,
       cancelledToday,
       revenueToday: revenueAgg._sum.total || 0,
+      openTabs,
+      billsRequested,
       byStatus: byStatus.map((row) => ({
         status: row.status.toLowerCase(),
         count: row._count._all,
@@ -1173,7 +1211,7 @@ router.get('/orders', async (req, res, next) => {
 
     const orders = await prisma.foodOrder.findMany({
       where,
-      include: { items: true },
+      include: orderWithSessionInclude,
       orderBy: [{ createdAt: 'desc' }],
       take: 200,
     });
@@ -1188,7 +1226,7 @@ router.patch('/orders/:id', async (req, res, next) => {
     const data = updateFoodOrderSchema.parse(req.body);
     const existing = await prisma.foodOrder.findUnique({
       where: { id: req.params.id },
-      include: { items: true },
+      include: orderWithSessionInclude,
     });
     if (!existing) {
       return res.status(404).json({ error: 'Order not found' });
@@ -1201,9 +1239,72 @@ router.patch('/orders/:id', async (req, res, next) => {
         ...(nextStatus ? { status: nextStatus, ...statusTimestamps(nextStatus) } : {}),
         ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
       },
-      include: { items: true },
+      include: orderWithSessionInclude,
     });
     res.json({ order: serializeFoodOrder(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/sessions', async (req, res, next) => {
+  try {
+    const statusRaw = req.query.status ? String(req.query.status) : 'active';
+    const where: Prisma.TableSessionWhereInput = {};
+    if (statusRaw === 'active' || statusRaw === 'ACTIVE') {
+      where.status = { in: ACTIVE_SESSION_STATUSES };
+    } else if (statusRaw && statusRaw.toUpperCase() !== 'ALL') {
+      const status = parseTableSessionStatus(statusRaw);
+      if (status) where.status = status;
+    }
+
+    const sessions = await prisma.tableSession.findMany({
+      where,
+      include: sessionInclude,
+      orderBy: [{ updatedAt: 'desc' }],
+      take: 100,
+    });
+    res.json({ sessions: sessions.map(serializeTableSession) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/sessions/:id', async (req, res, next) => {
+  try {
+    const data = updateTableSessionSchema.parse(req.body);
+    const existing = await prisma.tableSession.findUnique({
+      where: { id: req.params.id },
+      include: sessionInclude,
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Table session not found' });
+    }
+
+    const nextStatus = data.status ? parseTableSessionStatus(data.status) : null;
+    const now = new Date();
+    const updated = await prisma.tableSession.update({
+      where: { id: existing.id },
+      data: {
+        ...(nextStatus
+          ? {
+              status: nextStatus,
+              ...(nextStatus === TableSessionStatus.BILL_REQUESTED
+                ? { billRequestedAt: existing.billRequestedAt || now }
+                : {}),
+              ...(nextStatus === TableSessionStatus.PAID ? { paidAt: now } : {}),
+              ...(nextStatus === TableSessionStatus.CLOSED
+                ? { closedAt: now, paidAt: existing.paidAt || now }
+                : {}),
+              ...(nextStatus === TableSessionStatus.OPEN
+                ? { billRequestedAt: null, paidAt: null, closedAt: null }
+                : {}),
+            }
+          : {}),
+      },
+      include: sessionInclude,
+    });
+    res.json({ session: serializeTableSession(updated) });
   } catch (err) {
     next(err);
   }

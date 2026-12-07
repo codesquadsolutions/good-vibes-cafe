@@ -10,6 +10,9 @@
         ],
         "admin": [
           "good-vibes-cafe-admin"
+        ],
+        "order": [
+          "good-vibes-cafe-order"
         ]
       }
     }

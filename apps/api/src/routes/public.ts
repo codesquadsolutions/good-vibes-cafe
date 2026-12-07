@@ -1,12 +1,15 @@
 import { Router } from 'express';
-import { BookingType, FoodOrderStatus } from '@prisma/client';
+import { BookingType, FoodOrderStatus, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { TIME_SLOTS } from '../lib/bootstrap';
 import {
+  ensureDineSession,
   nextFoodOrderNumber,
   parseFoodOrderMode,
   serializeFoodOrder,
+  serializeTableSession,
+  sessionInclude,
 } from '../lib/foodOrders';
 
 const router = Router();
@@ -177,9 +180,24 @@ router.post('/orders', async (req, res, next) => {
 
     const total = data.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
 
-    const order = await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
+      let sessionId: string | null = null;
+      let round: number | null = null;
+      let session = null as Awaited<ReturnType<typeof ensureDineSession>> | null;
+
+      if (mode === 'DINE' && data.tableNumber) {
+        session = await ensureDineSession(tx, {
+          tableNumber: data.tableNumber,
+          customerName: data.customerName,
+          customerPhone: data.customerPhone,
+        });
+        sessionId = session.id;
+        const maxRound = session.orders.reduce((max, o) => Math.max(max, o.round || 0), 0);
+        round = maxRound + 1;
+      }
+
       const number = await nextFoodOrderNumber(tx);
-      return tx.foodOrder.create({
+      const order = await tx.foodOrder.create({
         data: {
           number,
           mode,
@@ -189,6 +207,8 @@ router.post('/orders', async (req, res, next) => {
           tableNumber: mode === 'DINE' ? data.tableNumber ?? null : null,
           address: mode === 'DELIVERY' ? String(data.address || '').trim() : null,
           total,
+          sessionId,
+          round,
           items: {
             create: data.items.map((item) => ({
               name: item.name,
@@ -202,11 +222,107 @@ router.post('/orders', async (req, res, next) => {
             })),
           },
         },
-        include: { items: true },
+        include: {
+          items: true,
+          session: { select: { id: true, code: true, status: true } },
+        },
       });
+
+      if (sessionId) {
+        session = await tx.tableSession.findUniqueOrThrow({
+          where: { id: sessionId },
+          include: sessionInclude,
+        });
+      }
+
+      return { order, session };
     });
 
-    res.status(201).json({ order: serializeFoodOrder(order) });
+    res.status(201).json({
+      order: serializeFoodOrder(result.order),
+      session: result.session ? serializeTableSession(result.session) : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/sessions/table/:tableNumber', async (req, res, next) => {
+  try {
+    const tableNumber = Number(req.params.tableNumber);
+    if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 99) {
+      return res.status(400).json({ error: 'Invalid table number' });
+    }
+    const phone = String(req.query.phone || '')
+      .replace(/\D/g, '')
+      .replace(/^91(?=\d{10}$)/, '');
+
+    const session = await prisma.tableSession.findFirst({
+      where: {
+        tableNumber,
+        status: { in: [TableSessionStatus.OPEN, TableSessionStatus.BILL_REQUESTED] },
+        ...(phone.length === 10 ? { customerPhone: phone } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      include: sessionInclude,
+    });
+
+    if (!session) {
+      return res.status(404).json({ error: 'No open tab for this table' });
+    }
+    res.json({ session: serializeTableSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/sessions/:idOrCode', async (req, res, next) => {
+  try {
+    const raw = String(req.params.idOrCode || '').trim();
+    const session = await prisma.tableSession.findFirst({
+      where: { OR: [{ id: raw }, { code: raw.toUpperCase() }] },
+      include: sessionInclude,
+    });
+    if (!session) {
+      return res.status(404).json({ error: 'Table session not found' });
+    }
+    res.json({ session: serializeTableSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sessions/:idOrCode/request-bill', async (req, res, next) => {
+  try {
+    const raw = String(req.params.idOrCode || '').trim();
+    const session = await prisma.tableSession.findFirst({
+      where: { OR: [{ id: raw }, { code: raw.toUpperCase() }] },
+      include: sessionInclude,
+    });
+    if (!session) {
+      return res.status(404).json({ error: 'Table session not found' });
+    }
+    if (session.status === TableSessionStatus.PAID || session.status === TableSessionStatus.CLOSED) {
+      return res.status(409).json({ error: 'This table tab is already closed' });
+    }
+    if (session.status === TableSessionStatus.CANCELLED) {
+      return res.status(409).json({ error: 'This table tab was cancelled' });
+    }
+
+    const active = session.orders.filter((o) => o.status !== FoodOrderStatus.CANCELLED);
+    if (!active.length) {
+      return res.status(409).json({ error: 'Nothing to bill yet — order something first' });
+    }
+
+    const updated = await prisma.tableSession.update({
+      where: { id: session.id },
+      data: {
+        status: TableSessionStatus.BILL_REQUESTED,
+        billRequestedAt: new Date(),
+      },
+      include: sessionInclude,
+    });
+    res.json({ session: serializeTableSession(updated) });
   } catch (err) {
     next(err);
   }
@@ -218,7 +334,10 @@ router.get('/orders/:idOrNumber', async (req, res, next) => {
     const asNumber = /^\d+$/.test(raw) ? Number(raw) : null;
     const order = await prisma.foodOrder.findFirst({
       where: asNumber != null ? { number: asNumber } : { id: raw },
-      include: { items: true },
+      include: {
+        items: true,
+        session: { select: { id: true, code: true, status: true } },
+      },
     });
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
@@ -235,7 +354,10 @@ router.post('/orders/:idOrNumber/cancel', async (req, res, next) => {
     const asNumber = /^\d+$/.test(raw) ? Number(raw) : null;
     const order = await prisma.foodOrder.findFirst({
       where: asNumber != null ? { number: asNumber } : { id: raw },
-      include: { items: true },
+      include: {
+        items: true,
+        session: { select: { id: true, code: true, status: true } },
+      },
     });
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
@@ -246,7 +368,10 @@ router.post('/orders/:idOrNumber/cancel', async (req, res, next) => {
     const updated = await prisma.foodOrder.update({
       where: { id: order.id },
       data: { status: FoodOrderStatus.CANCELLED, cancelledAt: new Date() },
-      include: { items: true },
+      include: {
+        items: true,
+        session: { select: { id: true, code: true, status: true } },
+      },
     });
     res.json({ order: serializeFoodOrder(updated) });
   } catch (err) {

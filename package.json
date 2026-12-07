@@ -15,6 +15,7 @@
     "build:site": "npm run build --workspace=@goodvibes/cafe-site",
     "deploy:site": "npm run build:site && firebase deploy --only hosting:site",
     "deploy:admin": "npm run build:admin && firebase deploy --only hosting:admin",
+    "deploy:order": "firebase deploy --only hosting:order",
     "deploy:web": "npm run build:site && npm run build:admin && firebase deploy --only hosting",
     "build:admin": "npm run build --workspace=@goodvibes/admin",
     "build": "npm run build:api && npm run build:site && npm run build:admin",

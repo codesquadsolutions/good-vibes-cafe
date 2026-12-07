@@ -4,7 +4,9 @@
 (function () {
   'use strict';
 
-  const DEFAULT_BASE = 'http://localhost:4100';
+  const host = location.hostname;
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  const DEFAULT_BASE = isLocal ? 'http://localhost:4100' : 'https://api.cafegoodvibes.in';
   const params = new URLSearchParams(location.search);
   const fromQuery = params.get('api');
   const fromWindow = typeof window.GVC_API_URL === 'string' ? window.GVC_API_URL : '';
@@ -33,5 +35,14 @@
     getOrder: (idOrNumber) => request('/api/orders/' + encodeURIComponent(idOrNumber)),
     cancelOrder: (idOrNumber) =>
       request('/api/orders/' + encodeURIComponent(idOrNumber) + '/cancel', { method: 'POST' }),
+    getSession: (idOrCode) => request('/api/sessions/' + encodeURIComponent(idOrCode)),
+    getSessionByTable: (tableNumber, phone) => {
+      const q = phone ? '?phone=' + encodeURIComponent(phone) : '';
+      return request('/api/sessions/table/' + encodeURIComponent(tableNumber) + q);
+    },
+    requestBill: (idOrCode) =>
+      request('/api/sessions/' + encodeURIComponent(idOrCode) + '/request-bill', {
+        method: 'POST',
+      }),
   };
 })();

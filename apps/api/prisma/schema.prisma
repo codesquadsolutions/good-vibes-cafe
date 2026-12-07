@@ -177,6 +177,34 @@ enum FoodOrderMode {
   DELIVERY
 }
 
+/// Dine-in visit / open tab. Kitchen tickets (FoodOrder) are rounds on this session.
+enum TableSessionStatus {
+  OPEN
+  BILL_REQUESTED
+  PAID
+  CLOSED
+  CANCELLED
+}
+
+model TableSession {
+  id              String             @id @default(uuid())
+  code            String             @unique
+  tableNumber     Int                @map("table_number")
+  status          TableSessionStatus @default(OPEN)
+  customerName   String?            @map("customer_name")
+  customerPhone   String?            @map("customer_phone")
+  orders          FoodOrder[]
+  billRequestedAt DateTime?          @map("bill_requested_at")
+  paidAt          DateTime?          @map("paid_at")
+  closedAt        DateTime?          @map("closed_at")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  @@index([tableNumber, status])
+  @@index([status, createdAt])
+  @@map("table_sessions")
+}
+
 model FoodOrder {
   id            String          @id @default(uuid())
   number        Int             @unique
@@ -188,6 +216,10 @@ model FoodOrder {
   address       String?
   total         Int
   adminNotes    String?         @map("admin_notes")
+  sessionId     String?         @map("session_id")
+  session       TableSession?   @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  /// Round within a dine-in session (1, 2, 3…)
+  round         Int?
   items         FoodOrderItem[]
   preparingAt   DateTime?       @map("preparing_at")
   readyAt       DateTime?       @map("ready_at")
@@ -198,6 +230,7 @@ model FoodOrder {
 
   @@index([status, createdAt])
   @@index([createdAt])
+  @@index([sessionId])
   @@map("food_orders")
 }
 
