@@ -22,6 +22,8 @@ const defaultCorsOrigins = [
   'http://127.0.0.1:5181',
   'http://localhost:5182',
   'http://127.0.0.1:5182',
+  'http://localhost:5183',
+  'http://127.0.0.1:5183',
 ];
 
 const extraCorsOrigins = process.env.CORS_ORIGIN

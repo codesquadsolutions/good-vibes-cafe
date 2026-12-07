@@ -151,9 +151,79 @@ model MenuItem {
   note       String?
   sortOrder  Int          @default(0) @map("sort_order")
   active     Boolean      @default(true)
+  /// false = 86'd / sold out (still on menu, not orderable)
+  available  Boolean      @default(true)
+  /// optional key matching booking-app MENU/preset ids (e.g. espresso, margherita)
+  catalogKey String?      @unique @map("catalog_key")
   createdAt  DateTime     @default(now()) @map("created_at")
   updatedAt  DateTime     @updatedAt @map("updated_at")
 
   @@index([categoryId, active, sortOrder])
+  @@index([available])
   @@map("menu_items")
+}
+
+enum FoodOrderStatus {
+  SENT
+  PREPARING
+  READY
+  SERVED
+  CANCELLED
+}
+
+enum FoodOrderMode {
+  DINE
+  PICKUP
+  DELIVERY
+}
+
+model FoodOrder {
+  id            String          @id @default(uuid())
+  number        Int             @unique
+  status        FoodOrderStatus @default(SENT)
+  mode          FoodOrderMode
+  customerName  String          @map("customer_name")
+  customerPhone String          @map("customer_phone")
+  tableNumber   Int?            @map("table_number")
+  address       String?
+  total         Int
+  adminNotes    String?         @map("admin_notes")
+  items         FoodOrderItem[]
+  preparingAt   DateTime?       @map("preparing_at")
+  readyAt       DateTime?       @map("ready_at")
+  servedAt      DateTime?       @map("served_at")
+  cancelledAt   DateTime?       @map("cancelled_at")
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("food_orders")
+}
+
+model FoodOrderItem {
+  id          String    @id @default(uuid())
+  orderId     String    @map("order_id")
+  order       FoodOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  quantity    Int
+  unitPrice   Int       @map("unit_price")
+  lineTotal   Int       @map("line_total")
+  kind        String    @default("item") // item | pizza
+  catalogKey  String?   @map("catalog_key")
+  meta        Json?
+
+  @@index([orderId])
+  @@map("food_order_items")
+}
+
+/// Sold-out keys for the QR booking-app catalog (MENU ids + pizza preset ids)
+model CatalogHold {
+  key       String   @id
+  name      String
+  held      Boolean  @default(true)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("catalog_holds")
 }

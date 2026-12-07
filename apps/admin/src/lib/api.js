@@ -125,4 +125,25 @@ export const adminApi = {
       body: JSON.stringify(data),
     }),
   deleteMenuItem: (id) => request(`/api/admin/menu/items/${id}`, { method: 'DELETE' }),
+  kitchenOrders: () => request('/api/admin/orders/kitchen'),
+  orderStats: () => request('/api/admin/orders/stats'),
+  foodOrders: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') q.set(k, v);
+    });
+    const qs = q.toString();
+    return request(`/api/admin/orders${qs ? `?${qs}` : ''}`);
+  },
+  updateFoodOrder: (id, data) =>
+    request(`/api/admin/orders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  catalogHolds: () => request('/api/admin/catalog-holds'),
+  setCatalogHold: (key, data) =>
+    request(`/api/admin/catalog-holds/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
 };

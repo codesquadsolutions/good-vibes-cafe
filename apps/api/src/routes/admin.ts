@@ -1,9 +1,17 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { BookingStatus, BookingType } from '@prisma/client';
+import { BookingStatus, BookingType, FoodOrderStatus, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { adminAuthMiddleware, AuthedRequest, signAdminToken } from '../middleware/auth';
+import {
+  ACTIVE_KITCHEN_STATUSES,
+  cafeToday,
+  parseFoodOrderStatus,
+  serializeFoodOrder,
+  startOfCafeDayUtc,
+  statusTimestamps,
+} from '../lib/foodOrders';
 
 const router = Router();
 
@@ -128,6 +136,8 @@ const createMenuItemSchema = z.object({
   note: z.string().trim().max(300).nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
   active: z.boolean().optional().default(true),
+  available: z.boolean().optional().default(true),
+  catalogKey: z.string().trim().min(1).max(80).nullable().optional(),
 });
 
 const updateMenuItemSchema = z.object({
@@ -137,6 +147,21 @@ const updateMenuItemSchema = z.object({
   note: z.string().trim().max(300).nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional(),
   active: z.boolean().optional(),
+  available: z.boolean().optional(),
+  catalogKey: z.string().trim().min(1).max(80).nullable().optional(),
+});
+
+const updateFoodOrderSchema = z.object({
+  status: z
+    .enum(['SENT', 'PREPARING', 'READY', 'SERVED', 'CANCELLED', 'sent', 'preparing', 'ready', 'served', 'cancelled'])
+    .optional(),
+  adminNotes: z.string().trim().max(500).nullable().optional(),
+});
+
+const catalogHoldSchema = z.object({
+  key: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(140),
+  held: z.boolean(),
 });
 
 router.post('/login', async (req, res, next) => {
@@ -987,6 +1012,8 @@ router.post('/menu/items', async (req, res, next) => {
         note: data.note ?? null,
         sortOrder,
         active: data.active ?? true,
+        available: data.available ?? true,
+        catalogKey: data.catalogKey ?? null,
       },
       include: {
         category: { select: { id: true, name: true, slug: true } },
@@ -1022,6 +1049,8 @@ router.patch('/menu/items/:id', async (req, res, next) => {
         ...(data.note !== undefined ? { note: data.note } : {}),
         ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
         ...(data.active !== undefined ? { active: data.active } : {}),
+        ...(data.available !== undefined ? { available: data.available } : {}),
+        ...(data.catalogKey !== undefined ? { catalogKey: data.catalogKey } : {}),
       },
       include: {
         category: { select: { id: true, name: true, slug: true } },
@@ -1042,6 +1071,162 @@ router.delete('/menu/items/:id', async (req, res, next) => {
 
     await prisma.menuItem.delete({ where: { id: req.params.id } });
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/orders/kitchen', async (_req, res, next) => {
+  try {
+    const orders = await prisma.foodOrder.findMany({
+      where: { status: { in: ACTIVE_KITCHEN_STATUSES } },
+      include: { items: true },
+      orderBy: [{ createdAt: 'asc' }],
+    });
+    res.json({
+      orders: orders.map(serializeFoodOrder),
+      counts: {
+        sent: orders.filter((o) => o.status === FoodOrderStatus.SENT).length,
+        preparing: orders.filter((o) => o.status === FoodOrderStatus.PREPARING).length,
+        ready: orders.filter((o) => o.status === FoodOrderStatus.READY).length,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/orders/stats', async (_req, res, next) => {
+  try {
+    const dayStart = startOfCafeDayUtc();
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+    const whereToday: Prisma.FoodOrderWhereInput = {
+      createdAt: { gte: dayStart, lt: dayEnd },
+    };
+
+    const [todayOrders, activeKitchen, cancelledToday, revenueAgg] = await Promise.all([
+      prisma.foodOrder.count({ where: whereToday }),
+      prisma.foodOrder.count({ where: { status: { in: ACTIVE_KITCHEN_STATUSES } } }),
+      prisma.foodOrder.count({
+        where: { ...whereToday, status: FoodOrderStatus.CANCELLED },
+      }),
+      prisma.foodOrder.aggregate({
+        where: {
+          ...whereToday,
+          status: { in: [FoodOrderStatus.READY, FoodOrderStatus.SERVED, FoodOrderStatus.PREPARING, FoodOrderStatus.SENT] },
+        },
+        _sum: { total: true },
+      }),
+    ]);
+
+    const byStatus = await prisma.foodOrder.groupBy({
+      by: ['status'],
+      where: whereToday,
+      _count: { _all: true },
+      _sum: { total: true },
+    });
+
+    res.json({
+      date: cafeToday(),
+      todayOrders,
+      activeKitchen,
+      cancelledToday,
+      revenueToday: revenueAgg._sum.total || 0,
+      byStatus: byStatus.map((row) => ({
+        status: row.status.toLowerCase(),
+        count: row._count._all,
+        total: row._sum.total || 0,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/orders', async (req, res, next) => {
+  try {
+    const statusRaw = req.query.status ? String(req.query.status) : '';
+    const modeRaw = req.query.mode ? String(req.query.mode).toUpperCase() : '';
+    const q = req.query.q ? String(req.query.q).trim() : '';
+    const todayOnly = String(req.query.today || '') === '1' || String(req.query.today || '') === 'true';
+
+    const where: Prisma.FoodOrderWhereInput = {};
+    if (statusRaw && statusRaw.toUpperCase() !== 'ALL') {
+      const status = parseFoodOrderStatus(statusRaw);
+      if (status) where.status = status;
+    }
+    if (modeRaw === 'DINE' || modeRaw === 'PICKUP' || modeRaw === 'DELIVERY') {
+      where.mode = modeRaw;
+    }
+    if (todayOnly) {
+      const dayStart = startOfCafeDayUtc();
+      where.createdAt = { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) };
+    }
+    if (q) {
+      const asNumber = /^\d+$/.test(q) ? Number(q) : null;
+      where.OR = [
+        { customerName: { contains: q, mode: 'insensitive' } },
+        { customerPhone: { contains: q } },
+        ...(asNumber != null ? [{ number: asNumber }] : []),
+      ];
+    }
+
+    const orders = await prisma.foodOrder.findMany({
+      where,
+      include: { items: true },
+      orderBy: [{ createdAt: 'desc' }],
+      take: 200,
+    });
+    res.json({ orders: orders.map(serializeFoodOrder) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/orders/:id', async (req, res, next) => {
+  try {
+    const data = updateFoodOrderSchema.parse(req.body);
+    const existing = await prisma.foodOrder.findUnique({
+      where: { id: req.params.id },
+      include: { items: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    const nextStatus = data.status ? parseFoodOrderStatus(data.status) : null;
+    const updated = await prisma.foodOrder.update({
+      where: { id: existing.id },
+      data: {
+        ...(nextStatus ? { status: nextStatus, ...statusTimestamps(nextStatus) } : {}),
+        ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
+      },
+      include: { items: true },
+    });
+    res.json({ order: serializeFoodOrder(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/catalog-holds', async (_req, res, next) => {
+  try {
+    const holds = await prisma.catalogHold.findMany({ orderBy: { name: 'asc' } });
+    res.json({ holds });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/catalog-holds/:key', async (req, res, next) => {
+  try {
+    const data = catalogHoldSchema.parse({ ...req.body, key: req.params.key });
+    const hold = await prisma.catalogHold.upsert({
+      where: { key: data.key },
+      create: { key: data.key, name: data.name, held: data.held },
+      update: { name: data.name, held: data.held },
+    });
+    res.json({ hold });
   } catch (err) {
     next(err);
   }

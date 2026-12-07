@@ -14,12 +14,76 @@
   let S = Object.assign({}, defaults);
   try { S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* ignore */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
+  let soldOut = new Set();
+  const API = window.GVC_API;
 
   // table from the QR code:  index.html?table=5
   (function readTable() {
     const t = parseInt(new URLSearchParams(location.search).get('table'), 10);
     if (t >= 1 && t <= 99) { S.table = t; save(); }
   })();
+
+  async function refreshSoldOut() {
+    if (!API) return;
+    try {
+      const data = await API.soldOut();
+      soldOut = new Set(data.keys || []);
+    } catch (e) { /* keep last known */ }
+  }
+
+  function isHeld(key) {
+    return soldOut.has(key);
+  }
+
+  function mapServerOrder(remote, local) {
+    const base = local || {};
+    return Object.assign({}, base, {
+      id: remote.id,
+      no: remote.number,
+      createdAt: Date.parse(remote.createdAt) || base.createdAt || Date.now(),
+      items: (remote.items || []).map((line) => ({
+        key: line.catalogKey || line.id,
+        kind: line.kind || 'item',
+        itemId: line.catalogKey || null,
+        name: line.name,
+        desc: line.description || '',
+        emoji: (line.meta && line.meta.emoji) || base.items && (base.items.find((x) => x.name === line.name) || {}).emoji || '',
+        price: line.unitPrice,
+        qty: line.quantity,
+        meta: line.meta || null,
+      })),
+      total: remote.total,
+      mode: remote.mode,
+      name: remote.customerName,
+      phone: remote.customerPhone,
+      table: remote.tableNumber,
+      address: remote.address || '',
+      status: remote.status,
+      cancelledAt: remote.cancelledAt ? Date.parse(remote.cancelledAt) : null,
+      notify: base.notify || false,
+      readyNotified: base.readyNotified || false,
+      server: true,
+    });
+  }
+
+  function upsertLocalOrder(order) {
+    const idx = S.orders.findIndex((o) => String(o.no) === String(order.no) || (order.id && o.id === order.id));
+    if (idx >= 0) S.orders[idx] = Object.assign({}, S.orders[idx], order);
+    else S.orders.unshift(order);
+    S.orders = S.orders.slice(0, 30);
+    save();
+    return S.orders.find((o) => String(o.no) === String(order.no)) || order;
+  }
+
+  async function syncOrderFromServer(order) {
+    if (!API || !order || !(order.id || order.no)) return order;
+    try {
+      const data = await API.getOrder(order.id || order.no);
+      return upsertLocalOrder(mapServerOrder(data.order, order));
+    } catch (e) {
+      return order;
+    }
+  }
 
   /* ---------------- helpers ---------------- */
   const money = n => C.currency + Math.round(n).toLocaleString('en-IN');
@@ -77,7 +141,12 @@
 
   /* ---------------- orders ---------------- */
   function statusOf(o) {
-    if (o.cancelledAt) return 'cancelled';
+    if (o.cancelledAt || o.status === 'cancelled') return 'cancelled';
+    if (o.server && o.status) {
+      if (o.status === 'served') return 'ready';
+      return o.status;
+    }
+    // Offline fallback when the order never reached the kitchen API
     const t = (Date.now() - o.createdAt) / 1000;
     if (t >= C.readyAfter) return 'ready';
     if (t >= C.prepAfter) return 'preparing';
@@ -202,7 +271,9 @@
             items += itemHtml({ id: 'pz-' + p.id, name: p.name + ' pizza', desc: p.desc + ' \u00B7 Medium', emoji: p.emoji, price, veg: true, preset: p.id });
           });
         } else {
-          MENU.filter(m => m.cat === c.id && (!q || (m.name + ' ' + m.desc).toLowerCase().includes(q))).forEach(m => { items += itemHtml(m); });
+          MENU.filter(m => m.cat === c.id && (!q || (m.name + ' ' + m.desc).toLowerCase().includes(q))).forEach(m => {
+            items += itemHtml(m);
+          });
         }
         if (items) html += `<div class="section" data-sec="${c.id}"><h2 id="sec-${c.id}">${c.name}</h2>${items}</div>`;
       });
@@ -227,8 +298,13 @@
       if (quick) { e.stopPropagation(); return quickAdd(quick.dataset.quick); }
       const it = e.target.closest('[data-item]');
       if (it) {
+        if (it.dataset.held) return toast('That item is 86\'d right now');
         const id = it.dataset.item;
-        if (id.startsWith('pz-')) return go('/build/' + id.slice(3));
+        if (id.startsWith('pz-')) {
+          const presetId = id.slice(3);
+          if (isHeld(presetId)) return toast('That pizza is 86\'d right now');
+          return go('/build/' + presetId);
+        }
         itemSheet(id);
       }
     });
@@ -245,11 +321,12 @@
 
   function itemHtml(m) {
     const sized = m.sizes;
-    return `<div class="item" data-item="${m.id}">
+    const held = isHeld(m.id) || (m.preset && isHeld(m.preset));
+    return `<div class="item${held ? ' sold-out' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
       <div class="em">${m.emoji}</div>
-      <div class="info"><div class="name">${m.veg ? '<span class="veg"></span>' : ''}${esc(m.name)}${m.popular ? '<span class="tag">Popular</span>' : ''}</div>
-        <div class="desc">${esc(m.desc)}</div><div class="price">${sized ? 'from ' : ''}${money(m.price)}</div></div>
-      <button class="add-btn" ${m.preset || sized ? '' : `data-quick="${m.id}"`} aria-label="Add ${esc(m.name)}">${I.plus}</button></div>`;
+      <div class="info"><div class="name">${m.veg ? '<span class="veg"></span>' : ''}${esc(m.name)}${m.popular ? '<span class="tag">Popular</span>' : ''}${held ? '<span class="tag sold">86</span>' : ''}</div>
+        <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div><div class="price">${sized ? 'from ' : ''}${money(m.price)}</div></div>
+      <button class="add-btn" ${held || m.preset || sized ? '' : `data-quick="${m.id}"`} aria-label="Add ${esc(m.name)}" ${held ? 'disabled' : ''}>${held ? '—' : I.plus}</button></div>`;
   }
 
   function cartBar() {
@@ -257,6 +334,7 @@
   }
 
   function quickAdd(id) {
+    if (isHeld(id)) return toast('That item is 86\'d right now');
     const m = MENU.find(x => x.id === id);
     addLine({ key: id, kind: 'item', itemId: id, name: m.name, desc: '', emoji: m.emoji, price: m.price, qty: 1 });
     toast(`${m.emoji} ${esc(m.name)} added`);
@@ -276,6 +354,7 @@
   }
 
   function itemSheet(id) {
+    if (isHeld(id)) return toast('That item is 86\'d right now');
     const m = MENU.find(x => x.id === id);
     if (!m) return;
     let size = 'M', qty = 1;
@@ -410,8 +489,16 @@
         const label = P.sizes[B.size].label;
         addLine({
           key: 'pizza|' + B.size + '|' + JSON.stringify(Object.keys(B.t).sort().map(i => [i, B.t[i]])),
-          kind: 'pizza', name: pre ? `${label} ${pre.name}` : `${label} pizza`, size: B.size, toppings: Object.assign({}, B.t),
-          desc: pizzaDesc(B.t), price: pizzaPrice(B.size, B.t), qty: 1
+          kind: 'pizza',
+          itemId: pre ? pre.id : null,
+          name: pre ? `${label} ${pre.name}` : `${label} pizza`,
+          size: B.size,
+          toppings: Object.assign({}, B.t),
+          desc: pizzaDesc(B.t),
+          emoji: pre ? pre.emoji : '\uD83C\uDF55',
+          price: pizzaPrice(B.size, B.t),
+          qty: 1,
+          meta: { presetId: pre ? pre.id : null },
         });
         stage.classList.remove('baking');
         B.phase = 'added';
@@ -528,7 +615,7 @@
     });
     function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
 
-    function place() {
+    async function place() {
       const bad = [];
       const name = S.name.trim();
       let digits = S.phone.replace(/\D/g, '');
@@ -543,18 +630,65 @@
         toast(bad[0] === 'f-phone' ? 'Enter a valid 10-digit phone number' : 'Please fill in the highlighted details');
         return;
       }
-      S.counter += 1;
-      const order = {
-        no: S.counter, createdAt: Date.now(), items: S.cart.map(l => Object.assign({}, l)), total: cartTotal(),
-        mode: S.mode, name, phone: digits, table: S.mode === 'dine' ? S.table : null, address: S.mode === 'delivery' ? S.address.trim() : '',
-        notify: false, readyNotified: false
+
+      const heldLine = S.cart.find((l) => {
+        const key = l.itemId || (l.meta && l.meta.presetId) || null;
+        return key && isHeld(key);
+      });
+      if (heldLine) {
+        toast(`${heldLine.name} is 86'd — remove it to continue`);
+        return;
+      }
+
+      const btn = $('#place', el);
+      if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+
+      const payload = {
+        mode: S.mode,
+        customerName: name,
+        customerPhone: digits,
+        tableNumber: S.mode === 'dine' ? S.table : null,
+        address: S.mode === 'delivery' ? S.address.trim() : null,
+        items: S.cart.map((l) => ({
+          name: l.name,
+          description: l.desc || null,
+          quantity: l.qty,
+          unitPrice: l.price,
+          kind: l.kind === 'pizza' ? 'pizza' : 'item',
+          catalogKey: l.itemId || (l.meta && l.meta.presetId) || null,
+          meta: {
+            emoji: l.emoji || null,
+            size: l.size || null,
+            toppings: l.toppings || null,
+            presetId: (l.meta && l.meta.presetId) || null,
+            key: l.key,
+          },
+        })),
       };
-      S.orders.unshift(order);
-      S.orders = S.orders.slice(0, 30);
-      S.cart = [];
-      save();
-      if (navigator.vibrate) navigator.vibrate(40);
-      go('/order/' + order.no, true);
+
+      try {
+        if (!API) throw new Error('Ordering API is not loaded');
+        const data = await API.createOrder(payload);
+        const order = mapServerOrder(data.order, {
+          notify: false,
+          readyNotified: false,
+          items: S.cart.map((l) => Object.assign({}, l)),
+        });
+        S.counter = Math.max(S.counter, order.no);
+        upsertLocalOrder(order);
+        S.cart = [];
+        save();
+        if (navigator.vibrate) navigator.vibrate(40);
+        go('/order/' + order.no, true);
+      } catch (err) {
+        if (err && err.status === 409 && err.body && err.body.soldOut) {
+          err.body.soldOut.forEach((k) => soldOut.add(k));
+          toast(err.message || 'Something in your cart is sold out');
+        } else {
+          toast(err && err.message ? err.message : 'Could not place order — try again');
+        }
+        if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+      }
     }
   }
 
@@ -589,15 +723,20 @@
     );
 
     let lastStatus = null;
+    let live = o;
+    async function refresh() {
+      live = await syncOrderFromServer(live);
+      update();
+    }
     function update() {
-      const st = statusOf(o);
+      const st = statusOf(live);
       if (st !== lastStatus) {
         lastStatus = st;
         const titles = { sent: 'Order sent', preparing: 'Preparing', ready: 'Ready!', cancelled: 'Cancelled' };
         const leads = {
           sent: 'The kitchen will confirm it in a moment.',
           preparing: 'The kitchen is on it. Hang tight.',
-          ready: o.mode === 'pickup' ? 'Your order is ready at the counter.' : o.mode === 'dine' ? `On its way to Table ${o.table}.` : 'Your order is out for delivery.',
+          ready: live.mode === 'pickup' ? 'Your order is ready at the counter.' : live.mode === 'dine' ? `On its way to Table ${live.table}.` : 'Your order is out for delivery.',
           cancelled: 'This order was cancelled.'
         };
         $('#t-title', el).textContent = titles[st];
@@ -607,33 +746,49 @@
           n.classList.toggle('done', st !== 'cancelled' && (i < idx || (st === 'ready' && i === idx)));
           n.classList.toggle('now', st !== 'cancelled' && i === idx && st !== 'ready');
         });
-        $('#t-banner', el).innerHTML = st === 'ready' ? `<div class="ready-banner show">\uD83C\uDF89<div>Your order is ready!<span>${o.mode === 'pickup' ? 'Show No. ' + o.no + ' at the counter.' : o.mode === 'dine' ? 'Enjoy your meal.' : 'Keep your phone nearby.'}</span></div></div>`
+        $('#t-banner', el).innerHTML = st === 'ready' ? `<div class="ready-banner show">\uD83C\uDF89<div>Your order is ready!<span>${live.mode === 'pickup' ? 'Show No. ' + live.no + ' at the counter.' : live.mode === 'dine' ? 'Enjoy your meal.' : 'Keep your phone nearby.'}</span></div></div>`
           : st === 'cancelled' ? '<div class="cancelled-banner">This order was cancelled. You were not charged.</div>' : '';
         const nb = $('#t-notify', el);
         nb.style.display = (st === 'ready' || st === 'cancelled') ? 'none' : '';
-        nb.className = 'notify' + (o.notify ? ' on' : '');
-        nb.innerHTML = o.notify ? `${I.check}<span>We'll tell you when it's ready</span>` : `${I.bell}<span>Tell me when it's ready</span>`;
+        nb.className = 'notify' + (live.notify ? ' on' : '');
+        nb.innerHTML = live.notify ? `${I.check}<span>We'll tell you when it's ready</span>` : `${I.bell}<span>Tell me when it's ready</span>`;
         const cb = $('#t-cancel', el);
         cb.style.display = (st === 'ready' || st === 'cancelled') ? 'none' : '';
         cb.innerHTML = st === 'sent'
           ? '<span>Free to cancel until the kitchen starts on it.</span><button class="pill-btn" data-act="cancel">Cancel order</button>'
           : '<span>The kitchen has started on your order, so it can\'t be cancelled now.</span>';
       }
-      $('#t-when', el).textContent = `Sent ${clock(o.createdAt)} \u00B7 ${ago(o.createdAt)}`;
+      $('#t-when', el).textContent = `Sent ${clock(live.createdAt)} \u00B7 ${ago(live.createdAt)}`;
     }
     update();
-    tick = update;
+    tick = refresh;
 
     el.parentNode.addEventListener('click', e => {
       const act = e.target.closest('[data-act]');
       if (act) {
         if (act.dataset.act === 'cancel') {
-          return openSheet(`<h3>Cancel order No. ${o.no}?</h3><p>It's free to cancel right now. The kitchen hasn't started on it yet.</p>
+          return openSheet(`<h3>Cancel order No. ${live.no}?</h3><p>It's free to cancel right now. The kitchen hasn't started on it yet.</p>
             <div style="display:grid;gap:10px;margin-top:20px"><button class="cta live" data-yes>Yes, cancel it</button><button class="cta" style="justify-content:center;color:var(--text)" data-no>Keep my order</button></div>`, ov => {
-            ov.addEventListener('click', ev => {
+            ov.addEventListener('click', async ev => {
               if (ev.target.closest('[data-no]')) closeOverlay();
               if (ev.target.closest('[data-yes]')) {
-                if (statusOf(o) === 'sent') { o.cancelledAt = Date.now(); save(); toast('Order cancelled'); } else toast('Too late, the kitchen has started');
+                try {
+                  if (live.server && API) {
+                    const data = await API.cancelOrder(live.id || live.no);
+                    live = upsertLocalOrder(mapServerOrder(data.order, live));
+                  } else if (statusOf(live) === 'sent') {
+                    live.cancelledAt = Date.now();
+                    live.status = 'cancelled';
+                    upsertLocalOrder(live);
+                  } else {
+                    toast('Too late, the kitchen has started');
+                    closeOverlay();
+                    return;
+                  }
+                  toast('Order cancelled');
+                } catch (err) {
+                  toast(err && err.message ? err.message : 'Could not cancel');
+                }
                 closeOverlay(); lastStatus = null; update();
               }
             });
@@ -642,7 +797,7 @@
         return handleAct(act.dataset.act);
       }
       if (e.target.closest('#t-notify')) {
-        o.notify = true; save(); lastStatus = null; update();
+        live.notify = true; upsertLocalOrder(live); lastStatus = null; update();
         if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
         toast('Okay, we\'ll let you know \uD83D\uDD14');
       }
@@ -694,12 +849,14 @@
     if (a === 'table') return tableSheet();
   }
   /* ---------------- ready notifications ---------------- */
+  let tickCount = 0;
   function globalTick() {
+    tickCount += 1;
     S.orders.forEach(o => {
       const st = statusOf(o);
       if (st === 'ready' && !o.readyNotified) {
         o.readyNotified = true; save();
-        const fresh = (Date.now() - o.createdAt) / 1000 < C.readyAfter + 90;
+        const fresh = o.server || (Date.now() - o.createdAt) / 1000 < C.readyAfter + 90;
         if (!fresh) return;
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         const onPage = location.hash === '#/order/' + o.no;
@@ -709,7 +866,15 @@
         }
       }
     });
-    if (tick) tick();
+    // Poll kitchen status / sold-out every ~3s
+    if (tickCount % 3 === 0) {
+      if (tick) tick();
+      refreshSoldOut().then(() => {
+        if ((location.hash || '#/menu').startsWith('#/menu') || location.hash === '' || location.hash === '#/') {
+          /* menu re-render happens on next navigation; soft refresh badges only */
+        }
+      });
+    }
   }
   setInterval(globalTick, 1000);
 
@@ -728,5 +893,5 @@
 
   window.addEventListener('hashchange', route);
   Pizza.ensureDefs();
-  route();
+  refreshSoldOut().finally(() => route());
 })();

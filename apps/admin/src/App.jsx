@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Ban,
   Building2,
   Camera,
   CheckCircle2,
+  ChefHat,
   ChevronLeft,
   ClipboardList,
   Clock3,
@@ -16,6 +18,7 @@ import {
   Play,
   Plus,
   Search,
+  ShoppingBag,
   Table2,
   Tag,
   Trash2,
@@ -25,6 +28,8 @@ import {
   X,
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
+import KitchenPanel from './KitchenPanel';
+import OrdersPanel from './OrdersPanel';
 
 const PROFILE_STORAGE_PREFIX = 'gv_admin_profile_';
 
@@ -1139,6 +1144,15 @@ export default function App() {
     }
   };
 
+  const handleToggleMenuItemAvailable = async (item) => {
+    try {
+      await adminApi.updateMenuItem(item.id, { available: item.available === false });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update 86 status');
+    }
+  };
+
   const tablesForSpace = (spaceId) =>
     tables
       .filter((table) => table.spaceId === spaceId)
@@ -1414,8 +1428,34 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
+                className={`dock-link ${tab === 'kitchen' ? 'active' : ''}`}
                 style={{ '--i': 1 }}
+                data-dock
+                data-tip="Kitchen"
+                aria-label="Kitchen"
+                aria-current={tab === 'kitchen' ? 'page' : undefined}
+                onClick={() => goTab('kitchen')}
+              >
+                <ChefHat size={18} />
+                <span className="dock-link-label">Kitchen</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-link ${tab === 'orders' ? 'active' : ''}`}
+                style={{ '--i': 2 }}
+                data-dock
+                data-tip="Orders"
+                aria-label="Orders"
+                aria-current={tab === 'orders' ? 'page' : undefined}
+                onClick={() => goTab('orders')}
+              >
+                <ShoppingBag size={18} />
+                <span className="dock-link-label">Orders</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
+                style={{ '--i': 3 }}
                 data-dock
                 data-tip="Bookings"
                 aria-label="Bookings"
@@ -1431,7 +1471,7 @@ export default function App() {
               <button
                 type="button"
                 className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
-                style={{ '--i': 2 }}
+                style={{ '--i': 4 }}
                 data-dock
                 data-tip="Spaces"
                 aria-label="Spaces"
@@ -1444,7 +1484,7 @@ export default function App() {
               <button
                 type="button"
                 className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
-                style={{ '--i': 3 }}
+                style={{ '--i': 5 }}
                 data-dock
                 data-tip="Tables"
                 aria-label="Tables"
@@ -1457,7 +1497,7 @@ export default function App() {
               <button
                 type="button"
                 className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
-                style={{ '--i': 4 }}
+                style={{ '--i': 6 }}
                 data-dock
                 data-tip="Menu"
                 aria-label="Menu"
@@ -1474,7 +1514,7 @@ export default function App() {
               <button
                 type="button"
                 className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                style={{ '--i': 5 }}
+                style={{ '--i': 7 }}
                 data-dock
                 data-tip="Offers"
                 aria-label="Offers & Ad ROI"
@@ -1487,7 +1527,7 @@ export default function App() {
               <button
                 type="button"
                 className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
-                style={{ '--i': 6 }}
+                style={{ '--i': 8 }}
                 data-dock
                 data-tip="Profile"
                 aria-label="Profile"
@@ -1530,6 +1570,14 @@ export default function App() {
 
         <main className="stage">
           {error && <div className="error-box">{error}</div>}
+
+          {tab === 'kitchen' && (
+            <KitchenPanel onError={(message) => setError(message)} />
+          )}
+
+          {tab === 'orders' && (
+            <OrdersPanel onError={(message) => setError(message)} />
+          )}
 
           {tab === 'dashboard' && (
             <section className="page-section">
@@ -3019,6 +3067,9 @@ export default function App() {
                                     >
                                       {item.active === false ? 'Paused' : 'Active'}
                                     </span>
+                                    {item.available === false ? (
+                                      <span className="badge badge-CANCELLED">86’d</span>
+                                    ) : null}
                                   </div>
                                 </div>
                                 <div className="table-row-actions">
@@ -3030,6 +3081,19 @@ export default function App() {
                                     onClick={() => startEditMenuItem(item)}
                                   >
                                     <Pencil size={15} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-icon"
+                                    aria-label={
+                                      item.available === false
+                                        ? `Mark ${item.name} available`
+                                        : `86 ${item.name}`
+                                    }
+                                    title={item.available === false ? 'Mark available' : '86 (sold out)'}
+                                    onClick={() => handleToggleMenuItemAvailable(item)}
+                                  >
+                                    <Ban size={15} />
                                   </button>
                                   <button
                                     type="button"

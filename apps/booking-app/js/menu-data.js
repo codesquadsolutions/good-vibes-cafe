@@ -8,8 +8,7 @@ window.CAFE = {
   tagline: 'Scan. Order. Good vibes.',
   currency: '\u20B9',
   tables: 12,
-  // Demo timings for the order tracker (seconds after the order is placed).
-  // Replace with real kitchen status updates when you connect a backend.
+  // Offline fallback timings if the API is unreachable (seconds after place).
   prepAfter: 12,
   readyAfter: 55
 };
