@@ -5,10 +5,12 @@ import {
   ClipboardList,
   LogOut,
   MessageCircle,
+  Pencil,
   Plus,
   RefreshCw,
   Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
 
@@ -26,6 +28,26 @@ const TIME_SLOTS = [
   '20:00',
   '21:00',
 ];
+
+const EMPTY_SPACE_FORM = {
+  name: '',
+  slug: '',
+  tagline: '',
+  capacity: 20,
+  minGuests: 1,
+  sortOrder: 0,
+  bookableForEvents: true,
+  active: true,
+};
+
+function slugifyName(name) {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+}
 
 function formatWhatsAppGuest(booking) {
   const digits = booking.customerPhone.replace(/[^\d]/g, '');
@@ -133,6 +155,12 @@ export default function App() {
   const [blockTimeSlot, setBlockTimeSlot] = useState('');
   const [blockReason, setBlockReason] = useState('Private celebration booking');
 
+  // Space create / edit form
+  const [editingSpaceId, setEditingSpaceId] = useState(null);
+  const [spaceForm, setSpaceForm] = useState(EMPTY_SPACE_FORM);
+  const [spaceSlugTouched, setSpaceSlugTouched] = useState(false);
+  const [savingSpace, setSavingSpace] = useState(false);
+
   // New offer form
   const [offerCode, setOfferCode] = useState('');
   const [offerTitle, setOfferTitle] = useState('');
@@ -170,8 +198,9 @@ export default function App() {
       setStats(statsRes);
       setBookings(bookingsRes.bookings || []);
       setSpaces(spacesRes.spaces || []);
-      if (!blockSpaceId && spacesRes.spaces?.[0]?.id) {
-        setBlockSpaceId(spacesRes.spaces[0].id);
+      const nextSpaces = spacesRes.spaces || [];
+      if (!blockSpaceId || !nextSpaces.some((sp) => sp.id === blockSpaceId)) {
+        setBlockSpaceId(nextSpaces[0]?.id || '');
       }
       setBlockedSlots(blocksRes.blockedSlots || []);
       setOffers(offersRes.offers || []);
@@ -221,6 +250,83 @@ export default function App() {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove block');
+    }
+  };
+
+  const resetSpaceForm = () => {
+    setEditingSpaceId(null);
+    setSpaceForm(EMPTY_SPACE_FORM);
+    setSpaceSlugTouched(false);
+  };
+
+  const startEditSpace = (space) => {
+    setEditingSpaceId(space.id);
+    setSpaceForm({
+      name: space.name || '',
+      slug: space.slug || '',
+      tagline: space.tagline || '',
+      capacity: space.capacity ?? 20,
+      minGuests: space.minGuests ?? 1,
+      sortOrder: space.sortOrder ?? 0,
+      bookableForEvents: space.bookableForEvents !== false,
+      active: space.active !== false,
+    });
+    setSpaceSlugTouched(true);
+  };
+
+  const updateSpaceField = (field, value) => {
+    setSpaceForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'name' && !editingSpaceId && !spaceSlugTouched) {
+        next.slug = slugifyName(value);
+      }
+      return next;
+    });
+  };
+
+  const handleSaveSpace = async (e) => {
+    e.preventDefault();
+    setSavingSpace(true);
+    setError('');
+    try {
+      const payload = {
+        name: spaceForm.name.trim(),
+        slug: (spaceForm.slug || slugifyName(spaceForm.name)).trim(),
+        tagline: spaceForm.tagline.trim() || 'Bookable cafe space',
+        capacity: Number(spaceForm.capacity) || 1,
+        minGuests: Number(spaceForm.minGuests) || 1,
+        sortOrder: Number(spaceForm.sortOrder) || 0,
+        bookableForEvents: Boolean(spaceForm.bookableForEvents),
+        active: Boolean(spaceForm.active),
+      };
+
+      if (editingSpaceId) {
+        await adminApi.updateSpace(editingSpaceId, payload);
+      } else {
+        const created = await adminApi.createSpace(payload);
+        if (created.space?.id) setBlockSpaceId(created.space.id);
+      }
+      resetSpaceForm();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save space');
+    } finally {
+      setSavingSpace(false);
+    }
+  };
+
+  const handleDeleteSpace = async (space) => {
+    const ok = window.confirm(
+      `Delete "${space.name}"?\n\nExisting bookings keep their history but lose this space assignment. Any blocked slots for this space are removed.`,
+    );
+    if (!ok) return;
+    try {
+      await adminApi.deleteSpace(space.id);
+      if (editingSpaceId === space.id) resetSpaceForm();
+      if (blockSpaceId === space.id) setBlockSpaceId('');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete space');
     }
   };
 
@@ -529,95 +635,253 @@ export default function App() {
         )}
 
         {tab === 'spaces' && (
-          <section className="split-2">
-            <div className="panel">
-              <h2 className="serif" style={{ marginTop: 0 }}>
-                Block a Space or Time Slot
-              </h2>
-              <p style={{ fontSize: '0.88rem', color: '#6c5f52' }}>
-                Block the Celebration Hall or Brick Terrace when a private birthday, meeting, or
-                shoot reserves it so customers cannot double-book.
-              </p>
-              <form onSubmit={handleCreateBlock} style={{ display: 'grid', gap: '0.8rem' }}>
-                <select
-                  className="select"
-                  value={blockSpaceId}
-                  onChange={(e) => setBlockSpaceId(e.target.value)}
-                  required
-                >
-                  {spaces.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.name} (Capacity {sp.capacity})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  className="input"
-                  value={blockDate}
-                  onChange={(e) => setBlockDate(e.target.value)}
-                  required
-                />
-                <select
-                  className="select"
-                  value={blockTimeSlot}
-                  onChange={(e) => setBlockTimeSlot(e.target.value)}
-                >
-                  <option value="">Block Full Day</option>
-                  {TIME_SLOTS.map((slot) => (
-                    <option key={slot} value={slot}>
-                      Slot: {slot}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Reason (e.g. Birthday party 6-9 PM)"
-                  value={blockReason}
-                  onChange={(e) => setBlockReason(e.target.value)}
-                />
-                <button type="submit" className="btn btn-brick">
-                  <Plus size={15} /> Block Selected Slot
-                </button>
-              </form>
-            </div>
+          <section style={{ display: 'grid', gap: '1.25rem' }}>
+            <div className="split-2">
+              <div className="panel">
+                <h2 className="serif" style={{ marginTop: 0 }}>
+                  {editingSpaceId ? 'Edit Space' : 'Create New Space'}
+                </h2>
+                <p style={{ fontSize: '0.88rem', color: '#6c5f52' }}>
+                  Add or update bookable areas shown in the block dropdown and booking assignments.
+                </p>
+                <form onSubmit={handleSaveSpace} style={{ display: 'grid', gap: '0.75rem' }}>
+                  <input
+                    className="input"
+                    placeholder="Space name (e.g. Terracotta Brick Terrace)"
+                    value={spaceForm.name}
+                    onChange={(e) => updateSpaceField('name', e.target.value)}
+                    required
+                  />
+                  <input
+                    className="input"
+                    placeholder="Slug (e.g. brick-terrace)"
+                    value={spaceForm.slug}
+                    onChange={(e) => {
+                      setSpaceSlugTouched(true);
+                      updateSpaceField('slug', slugifyName(e.target.value));
+                    }}
+                    required
+                  />
+                  <input
+                    className="input"
+                    placeholder="Short tagline"
+                    value={spaceForm.tagline}
+                    onChange={(e) => updateSpaceField('tagline', e.target.value)}
+                  />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.65rem' }}>
+                    <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.8rem', fontWeight: 600 }}>
+                      Capacity
+                      <input
+                        className="input"
+                        type="number"
+                        min="1"
+                        max="200"
+                        value={spaceForm.capacity}
+                        onChange={(e) => updateSpaceField('capacity', e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.8rem', fontWeight: 600 }}>
+                      Min guests
+                      <input
+                        className="input"
+                        type="number"
+                        min="1"
+                        max="200"
+                        value={spaceForm.minGuests}
+                        onChange={(e) => updateSpaceField('minGuests', e.target.value)}
+                      />
+                    </label>
+                    <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.8rem', fontWeight: 600 }}>
+                      Sort order
+                      <input
+                        className="input"
+                        type="number"
+                        min="0"
+                        max="999"
+                        value={spaceForm.sortOrder}
+                        onChange={(e) => updateSpaceField('sortOrder', e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', fontSize: '0.86rem' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={spaceForm.bookableForEvents}
+                        onChange={(e) => updateSpaceField('bookableForEvents', e.target.checked)}
+                      />
+                      Bookable for events
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={spaceForm.active}
+                        onChange={(e) => updateSpaceField('active', e.target.checked)}
+                      />
+                      Active on site
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem' }}>
+                    <button type="submit" className="btn btn-dark" disabled={savingSpace}>
+                      {savingSpace
+                        ? 'Saving...'
+                        : editingSpaceId
+                          ? 'Save Space Changes'
+                          : 'Create Space'}
+                    </button>
+                    {editingSpaceId && (
+                      <button type="button" className="btn btn-outline" onClick={resetSpaceForm}>
+                        <X size={14} /> Cancel Edit
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
 
-            <div className="panel">
-              <h2 className="serif" style={{ marginTop: 0 }}>
-                Active Blocked Slots ({blockedSlots.length})
-              </h2>
-              {blockedSlots.length === 0 ? (
-                <p style={{ color: '#6c5f52' }}>No slots blocked right now.</p>
-              ) : (
-                <div className="booking-list">
-                  {blockedSlots.map((slot) => (
-                    <div
-                      key={slot.id}
-                      className="booking-item"
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <div>
-                        <strong>{slot.space?.name}</strong>
-                        <div style={{ fontSize: '0.85rem', color: '#6c5f52' }}>
-                          {slot.date} · {slot.timeSlot || 'Full Day'} — {slot.reason}
+              <div className="panel">
+                <h2 className="serif" style={{ marginTop: 0 }}>
+                  All Spaces ({spaces.length})
+                </h2>
+                {spaces.length === 0 ? (
+                  <p style={{ color: '#6c5f52' }}>No spaces yet. Create one on the left.</p>
+                ) : (
+                  <div className="booking-list">
+                    {spaces.map((sp) => (
+                      <div className="booking-item" key={sp.id}>
+                        <div className="booking-top">
+                          <div>
+                            <strong className="serif" style={{ fontSize: '1.05rem' }}>
+                              {sp.name}
+                            </strong>
+                            <div style={{ fontSize: '0.8rem', color: '#6c5f52', marginTop: '0.15rem' }}>
+                              {sp.slug} · Capacity {sp.capacity}
+                              {sp.active === false ? ' · Inactive' : ''}
+                            </div>
+                          </div>
+                          <span
+                            className={`badge ${sp.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
+                          >
+                            {sp.active === false ? 'INACTIVE' : 'ACTIVE'}
+                          </span>
+                        </div>
+                        {sp.tagline && (
+                          <div style={{ fontSize: '0.86rem', color: '#4c4237' }}>{sp.tagline}</div>
+                        )}
+                        <div className="booking-actions">
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            onClick={() => startEditSpace(sp)}
+                          >
+                            <Pencil size={14} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={() => handleDeleteSpace(sp)}
+                          >
+                            <Trash2 size={14} /> Delete
+                          </button>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() => handleDeleteBlock(slot.id)}
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="split-2">
+              <div className="panel">
+                <h2 className="serif" style={{ marginTop: 0 }}>
+                  Block a Space or Time Slot
+                </h2>
+                <p style={{ fontSize: '0.88rem', color: '#6c5f52' }}>
+                  Block a space when a private birthday, meeting, or shoot reserves it so customers
+                  cannot double-book.
+                </p>
+                <form onSubmit={handleCreateBlock} style={{ display: 'grid', gap: '0.8rem' }}>
+                  <select
+                    className="select"
+                    value={blockSpaceId}
+                    onChange={(e) => setBlockSpaceId(e.target.value)}
+                    required
+                  >
+                    {spaces.length === 0 && <option value="">No spaces available</option>}
+                    {spaces.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.name} (Capacity {sp.capacity})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    className="input"
+                    value={blockDate}
+                    onChange={(e) => setBlockDate(e.target.value)}
+                    required
+                  />
+                  <select
+                    className="select"
+                    value={blockTimeSlot}
+                    onChange={(e) => setBlockTimeSlot(e.target.value)}
+                  >
+                    <option value="">Block Full Day</option>
+                    {TIME_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        Slot: {slot}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Reason (e.g. Birthday party 6-9 PM)"
+                    value={blockReason}
+                    onChange={(e) => setBlockReason(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-brick" disabled={!spaces.length}>
+                    <Plus size={15} /> Block Selected Slot
+                  </button>
+                </form>
+              </div>
+
+              <div className="panel">
+                <h2 className="serif" style={{ marginTop: 0 }}>
+                  Active Blocked Slots ({blockedSlots.length})
+                </h2>
+                {blockedSlots.length === 0 ? (
+                  <p style={{ color: '#6c5f52' }}>No slots blocked right now.</p>
+                ) : (
+                  <div className="booking-list">
+                    {blockedSlots.map((slot) => (
+                      <div
+                        key={slot.id}
+                        className="booking-item"
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                        }}
                       >
-                        <Trash2 size={14} /> Unblock
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+                        <div>
+                          <strong>{slot.space?.name}</strong>
+                          <div style={{ fontSize: '0.85rem', color: '#6c5f52' }}>
+                            {slot.date} · {slot.timeSlot || 'Full Day'} — {slot.reason}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={() => handleDeleteBlock(slot.id)}
+                        >
+                          <Trash2 size={14} /> Unblock
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
         )}

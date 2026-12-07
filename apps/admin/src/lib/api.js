@@ -52,6 +52,17 @@ export const adminApi = {
       body: JSON.stringify(data),
     }),
   spaces: () => request('/api/admin/spaces'),
+  createSpace: (data) =>
+    request('/api/admin/spaces', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateSpace: (id, data) =>
+    request(`/api/admin/spaces/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteSpace: (id) => request(`/api/admin/spaces/${id}`, { method: 'DELETE' }),
   blockedSlots: () => request('/api/admin/blocked-slots'),
   createBlockedSlot: (data) =>
     request('/api/admin/blocked-slots', {

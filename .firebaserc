@@ -1,5 +1,18 @@
 {
   "projects": {
     "default": "good-vibes-cafe-mys"
-  }
+  },
+  "targets": {
+    "good-vibes-cafe-mys": {
+      "hosting": {
+        "site": [
+          "good-vibes-cafe-mys"
+        ],
+        "admin": [
+          "good-vibes-cafe-admin"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

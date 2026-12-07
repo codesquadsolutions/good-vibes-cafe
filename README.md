@@ -1,0 +1,189 @@
+# Good Vibes Cafe
+
+Monorepo: `apps/api` · `apps/cafe-site` · `apps/admin`
+
+| Service | URL |
+|---|---|
+| API | https://api.cafegoodvibes.in |
+| Site | https://cafegoodvibes.in / Firebase `good-vibes-cafe-mys` |
+| Admin | https://good-vibes-cafe-admin.web.app |
+
+---
+
+## Deploy backend (VPS — routine)
+
+After pushing to `main`. Run on VPS browser terminal:
+
+```bash
+cd /var/www/good-vibes-cafe/app
+git pull origin main
+
+docker run --rm --network host \
+  -v /var/www/good-vibes-cafe/app:/app \
+  -w /app \
+  node:20 bash -lc 'npm install && npm run db:generate'
+
+# only if schema changed:
+docker run --rm --network host \
+  -v /var/www/good-vibes-cafe/app:/app \
+  -w /app \
+  --env-file /var/www/good-vibes-cafe/app/.env \
+  -e DATABASE_URL='postgresql://goodvibes_ops:PASSWORD@127.0.0.1:5432/good_vibes_cafe?schema=public' \
+  node:20 bash -lc 'cd apps/api && npx prisma db push'
+
+cd /root
+docker compose up -d --no-deps --force-recreate good-vibes-api
+
+docker ps --filter name=good-vibes --format "table {{.Names}}\t{{.Status}}"
+docker logs --tail 50 root-good-vibes-api-1
+curl -sS https://api.cafegoodvibes.in/health
+```
+
+Code-only change (no deps / schema):
+
+```bash
+cd /var/www/good-vibes-cafe/app && git pull origin main
+cd /root && docker compose up -d --no-deps --force-recreate good-vibes-api
+curl -sS https://api.cafegoodvibes.in/health
+```
+
+Do **not** run `docker compose down` or bare `docker compose up -d`.
+
+---
+
+## Local setup
+
+```bash
+npm install
+cp .env.example .env
+npm run db:local
+npm run db:generate
+npm run db:push
+npm run db:seed
+```
+
+```bash
+npm run dev:api      # :4100
+npm run dev:site     # :5181
+npm run dev:admin    # :5182
+```
+
+---
+
+## Firebase (site + admin)
+
+One-time:
+
+```bash
+firebase login
+firebase use good-vibes-cafe-mys
+firebase hosting:sites:create good-vibes-cafe-admin
+firebase target:apply hosting site good-vibes-cafe-mys
+firebase target:apply hosting admin good-vibes-cafe-admin
+```
+
+Build + deploy both (uses `VITE_API_URL` from root `.env`):
+
+```bash
+# ensure: VITE_API_URL="https://api.cafegoodvibes.in"
+npm run deploy:web
+```
+
+Deploy separately:
+
+```bash
+npm run deploy:site
+npm run deploy:admin
+```
+
+---
+
+## VPS — safe inspection (read-only)
+
+```bash
+docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
+docker compose ls
+ss -tulpn | grep -E ':(80|443|4100|5432)\s'
+sudo -u postgres psql -c '\l'
+sudo -u postgres psql -c '\du'
+docker ps -a --format '{{.Names}}' | grep -i good-vibes || true
+```
+
+---
+
+## VPS — DB (host Postgres, additive only)
+
+```bash
+sudo -u postgres psql <<'SQL'
+CREATE USER goodvibes_ops WITH PASSWORD 'CHANGE_ME';
+CREATE DATABASE good_vibes_cafe OWNER goodvibes_ops;
+GRANT ALL PRIVILEGES ON DATABASE good_vibes_cafe TO goodvibes_ops;
+\c good_vibes_cafe
+GRANT ALL ON SCHEMA public TO goodvibes_ops;
+ALTER SCHEMA public OWNER TO goodvibes_ops;
+SQL
+```
+
+`@` in password → `%40` inside `DATABASE_URL`.
+
+---
+
+## VPS — app install / schema / seed
+
+```bash
+mkdir -p /var/www/good-vibes-cafe
+cd /var/www/good-vibes-cafe
+git clone https://github.com/codesquadsolutions/good-vibes-cafe.git app
+cd /var/www/good-vibes-cafe/app
+```
+
+Create `/var/www/good-vibes-cafe/app/.env` (production values), then:
+
+```bash
+docker run --rm --network host \
+  -v /var/www/good-vibes-cafe/app:/app \
+  -w /app \
+  -e DATABASE_URL='postgresql://goodvibes_ops:PASSWORD@127.0.0.1:5432/good_vibes_cafe?schema=public' \
+  node:20 bash -lc 'npm install && npm run db:generate && cd apps/api && npx prisma db push && npx tsx prisma/seed.ts'
+```
+
+---
+
+## VPS — add / restart API only (never full recreate)
+
+Service lives in `/root/docker-compose.yml` as `good-vibes-api`  
+(Traefik host: `api.cafegoodvibes.in`, port `4100`).
+
+```bash
+cp /root/docker-compose.yml "/root/docker-compose.yml.bak-$(date +%Y%m%d-%H%M)"
+cd /root
+docker compose up -d --no-deps good-vibes-api
+# after .env / compose label changes:
+docker compose up -d --no-deps --force-recreate good-vibes-api
+docker logs --tail 80 root-good-vibes-api-1
+```
+
+Do **not** run `docker compose down` or bare `docker compose up -d`.
+
+---
+
+## VPS — verify
+
+```bash
+curl -sS https://api.cafegoodvibes.in/health
+curl -sS https://api.cafegoodvibes.in/api/spaces | head
+curl -sS -H 'Host: api.cafegoodvibes.in' http://127.0.0.1/health
+dig +short api.cafegoodvibes.in @1.1.1.1
+```
+
+---
+
+## CORS (VPS `.env`)
+
+Must include site + admin Firebase origins, e.g.:
+
+```bash
+CORS_ORIGIN="https://cafegoodvibes.in,https://www.cafegoodvibes.in,https://good-vibes-cafe-mys.web.app,https://good-vibes-cafe-mys.firebaseapp.com,https://good-vibes-cafe-admin.web.app,https://good-vibes-cafe-admin.firebaseapp.com,http://localhost:5181,http://localhost:5182"
+```
+
+Then recreate API only (command above).

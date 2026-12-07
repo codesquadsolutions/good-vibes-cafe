@@ -55,16 +55,10 @@ export const TIME_SLOTS = [
 
 export async function ensureDefaultData() {
   for (const space of DEFAULT_SPACES) {
+    // Only seed missing spaces — never overwrite admin edits on restart.
     await prisma.space.upsert({
       where: { slug: space.slug },
-      update: {
-        name: space.name,
-        tagline: space.tagline,
-        capacity: space.capacity,
-        minGuests: space.minGuests,
-        bookableForEvents: space.bookableForEvents,
-        sortOrder: space.sortOrder,
-      },
+      update: {},
       create: space,
     });
   }

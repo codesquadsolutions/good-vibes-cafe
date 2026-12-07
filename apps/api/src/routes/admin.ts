@@ -28,6 +28,35 @@ const createBlockedSlotSchema = z.object({
   reason: z.string().trim().max(200).optional().default('Private booking'),
 });
 
+const slugSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must be lowercase kebab-case');
+
+const createSpaceSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  slug: slugSchema.optional(),
+  tagline: z.string().trim().min(2).max(200).optional().default('Bookable cafe space'),
+  capacity: z.coerce.number().int().min(1).max(200),
+  minGuests: z.coerce.number().int().min(1).max(200).optional().default(1),
+  bookableForEvents: z.boolean().optional().default(true),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
+  active: z.boolean().optional().default(true),
+});
+
+const updateSpaceSchema = createSpaceSchema.partial();
+
+function slugifyName(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+}
+
 const offerSchema = z.object({
   code: z.string().trim().min(3).max(24).transform((v) => v.toUpperCase()),
   title: z.string().trim().min(4).max(140),
@@ -202,6 +231,97 @@ router.get('/spaces', async (_req, res, next) => {
       },
     });
     res.json({ spaces });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/spaces', async (req, res, next) => {
+  try {
+    const data = createSpaceSchema.parse(req.body);
+    const slug = data.slug || slugifyName(data.name);
+    if (!slug) {
+      return res.status(400).json({ error: 'Could not generate a slug from the space name' });
+    }
+
+    const existing = await prisma.space.findUnique({ where: { slug } });
+    if (existing) {
+      return res.status(409).json({ error: `A space with slug "${slug}" already exists` });
+    }
+
+    const maxSort = await prisma.space.aggregate({ _max: { sortOrder: true } });
+    const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+
+    const space = await prisma.space.create({
+      data: {
+        name: data.name,
+        slug,
+        tagline: data.tagline || 'Bookable cafe space',
+        capacity: data.capacity,
+        minGuests: Math.min(data.minGuests || 1, data.capacity),
+        bookableForEvents: data.bookableForEvents ?? true,
+        sortOrder,
+        active: data.active ?? true,
+      },
+    });
+    res.status(201).json({ space });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/spaces/:id', async (req, res, next) => {
+  try {
+    const data = updateSpaceSchema.parse(req.body);
+
+    if (data.slug) {
+      const clash = await prisma.space.findFirst({
+        where: { slug: data.slug, id: { not: req.params.id } },
+      });
+      if (clash) {
+        return res.status(409).json({ error: `A space with slug "${data.slug}" already exists` });
+      }
+    }
+
+    const space = await prisma.space.update({
+      where: { id: req.params.id },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.slug !== undefined ? { slug: data.slug } : {}),
+        ...(data.tagline !== undefined ? { tagline: data.tagline } : {}),
+        ...(data.capacity !== undefined ? { capacity: data.capacity } : {}),
+        ...(data.minGuests !== undefined ? { minGuests: data.minGuests } : {}),
+        ...(data.bookableForEvents !== undefined
+          ? { bookableForEvents: data.bookableForEvents }
+          : {}),
+        ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+        ...(data.active !== undefined ? { active: data.active } : {}),
+      },
+    });
+    res.json({ space });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/spaces/:id', async (req, res, next) => {
+  try {
+    const space = await prisma.space.findUnique({
+      where: { id: req.params.id },
+      include: {
+        _count: { select: { bookings: true, blockedSlots: true } },
+      },
+    });
+    if (!space) {
+      return res.status(404).json({ error: 'Space not found' });
+    }
+
+    await prisma.space.delete({ where: { id: req.params.id } });
+    res.json({
+      ok: true,
+      detachedBookings: space._count.bookings,
+      removedBlocks: space._count.blockedSlots,
+    });
   } catch (err) {
     next(err);
   }
