@@ -6,6 +6,7 @@
   'use strict';
 
   const C = window.CAFE, P = window.PIZZA, MENU = window.MENU, CATS = window.CATEGORIES, ADDON = window.SIZE_ADDON;
+  const PAIRS = window.PAIRS_BY_CAT || {};
   const root = document.getElementById('app');
   const KEY = 'gvc.v1';
 
@@ -203,6 +204,180 @@
     if (ex) ex.qty += line.qty; else S.cart.push(line);
     save();
     $$('.badge[data-cart]').forEach(b => { b.textContent = cartCount(); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); });
+  }
+
+  /* ---------------- upsell / complements ---------------- */
+  const upsellDismissed = new Set();
+
+  function cartHasItem(itemId) {
+    return S.cart.some((l) => l.itemId === itemId || (l.key && String(l.key).split('|')[0] === itemId));
+  }
+
+  function upsellEligible(m) {
+    return !!(m && !isHeld(m.id) && !cartHasItem(m.id));
+  }
+
+  function pickFromIds(ids, limit, out, seen) {
+    (ids || []).forEach((id) => {
+      if (out.length >= limit || seen.has(id)) return;
+      const m = MENU.find((x) => x.id === id);
+      if (upsellEligible(m)) {
+        seen.add(id);
+        out.push(m);
+      }
+    });
+  }
+
+  function pickFromCats(cats, limit, out, seen) {
+    (cats || []).forEach((cat) => {
+      if (out.length >= limit) return;
+      const pool = MENU.filter((m) => m.cat === cat && upsellEligible(m) && !seen.has(m.id));
+      pool.sort((a, b) => (b.popular ? 1 : 0) - (a.popular ? 1 : 0));
+      pool.forEach((m) => {
+        if (out.length >= limit || seen.has(m.id)) return;
+        seen.add(m.id);
+        out.push(m);
+      });
+    });
+  }
+
+  /** Resolve trigger: menu item id, pizza preset id, or { id, cat, pairsWith }. */
+  function resolveTrigger(trigger) {
+    if (!trigger) return null;
+    if (typeof trigger === 'object') return trigger;
+    const menuItem = MENU.find((x) => x.id === trigger);
+    if (menuItem) return menuItem;
+    const preset = P.presets.find((p) => p.id === trigger);
+    if (preset) return { id: preset.id, cat: 'pizza', pairsWith: preset.pairsWith };
+    return { id: trigger, cat: trigger === 'pizza' ? 'pizza' : null, pairsWith: null };
+  }
+
+  function suggestFor(trigger, limit) {
+    limit = limit || 1;
+    const src = resolveTrigger(trigger);
+    if (!src) return [];
+    const out = [];
+    const seen = new Set([src.id]);
+    pickFromIds(src.pairsWith, limit, out, seen);
+    if (out.length < limit && src.cat) pickFromCats(PAIRS[src.cat] || [], limit, out, seen);
+    return out;
+  }
+
+  function upsellUnitPrice(m) {
+    return m.price + (m.sizes ? ADDON.M : 0);
+  }
+
+  function quickAddUpsellLine(m) {
+    if (!upsellEligible(m)) return false;
+    const size = m.sizes ? 'M' : '';
+    addLine({
+      key: m.id + (size ? '|' + size : ''),
+      kind: 'item',
+      itemId: m.id,
+      name: m.name,
+      desc: m.sizes ? 'Medium' : '',
+      emoji: m.emoji,
+      price: upsellUnitPrice(m),
+      qty: 1,
+    });
+    return true;
+  }
+
+  function offerUpsell(trigger, opts) {
+    opts = opts || {};
+    const src = resolveTrigger(trigger);
+    if (!src || !src.id) {
+      if (opts.afterDismiss) opts.afterDismiss();
+      return false;
+    }
+    if (upsellDismissed.has(src.id)) {
+      if (opts.afterDismiss) opts.afterDismiss();
+      return false;
+    }
+    const picks = suggestFor(src, 1);
+    if (!picks.length) {
+      if (opts.afterDismiss) opts.afterDismiss();
+      return false;
+    }
+    const m = picks[0];
+    const price = upsellUnitPrice(m);
+    const o = openSheet(
+      `<div class="upsell">
+        <p class="upsell-kicker">Goes well with</p>
+        <div class="upsell-item">
+          <div class="upsell-em">${m.emoji}</div>
+          <div class="upsell-info">
+            <div class="upsell-name">${esc(m.name)}${m.sizes ? '<span class="upsell-size"> · M</span>' : ''}</div>
+            <div class="upsell-desc">${esc(m.desc)}</div>
+            <div class="upsell-price">${money(price)}</div>
+          </div>
+        </div>
+        <button class="cta live" id="upsell-add" type="button"><span>Add ${esc(m.name)}</span><span class="r">${money(price)}</span></button>
+        <button class="upsell-skip" id="upsell-skip" type="button">No thanks</button>
+      </div>`
+    );
+    const sheet = $('.sheet', o);
+    sheet.addEventListener('click', (e) => {
+      if (e.target.closest('#upsell-add')) {
+        quickAddUpsellLine(m);
+        closeOverlay();
+        toast(`${m.emoji} ${esc(m.name)} added`);
+        refreshMenuDock();
+        if (opts.afterAdd) opts.afterAdd(m);
+        return;
+      }
+      if (e.target.closest('#upsell-skip')) {
+        upsellDismissed.add(src.id);
+        closeOverlay();
+        if (opts.afterDismiss) opts.afterDismiss();
+      }
+    });
+    o.addEventListener('click', (e) => {
+      if (e.target === o) {
+        upsellDismissed.add(src.id);
+        if (opts.afterDismiss) opts.afterDismiss();
+      }
+    });
+    return true;
+  }
+
+  function upsellStripHtml(limit) {
+    limit = limit || 2;
+    const triggers = [];
+    const seenTrig = new Set();
+    S.cart.forEach((l) => {
+      const id = l.itemId || (l.kind === 'pizza' ? 'pizza' : null);
+      if (!id || seenTrig.has(id)) return;
+      seenTrig.add(id);
+      if (l.kind === 'pizza') {
+        const preset = P.presets.find((p) => p.id === id);
+        triggers.push(preset ? { id: preset.id, cat: 'pizza', pairsWith: preset.pairsWith } : { id: 'pizza', cat: 'pizza' });
+      } else {
+        const m = MENU.find((x) => x.id === id);
+        if (m) triggers.push(m);
+      }
+    });
+    const picks = [];
+    const seen = new Set();
+    triggers.forEach((t) => {
+      suggestFor(t, limit).forEach((m) => {
+        if (picks.length >= limit || seen.has(m.id)) return;
+        seen.add(m.id);
+        picks.push(m);
+      });
+    });
+    if (!picks.length) return '';
+    return `<div class="upsell-strip">
+      <div class="label">Complete your order</div>
+      <div class="upsell-chips">${picks.map((m) => {
+        const price = upsellUnitPrice(m);
+        return `<button class="upsell-chip" type="button" data-upsell="${m.id}">
+          <span class="em">${m.emoji}</span>
+          <span class="meta"><b>${esc(m.name)}</b><span>${money(price)}</span></span>
+          <span class="plus" aria-hidden="true">${I.plus}</span>
+        </button>`;
+      }).join('')}</div>
+    </div>`;
   }
 
   /* ---------------- orders ---------------- */
@@ -414,6 +589,7 @@
     addLine({ key: id, kind: 'item', itemId: id, name: m.name, desc: '', emoji: m.emoji, price: m.price, qty: 1 });
     toast(`${m.emoji} ${esc(m.name)} added`);
     refreshMenuDock();
+    offerUpsell(m);
   }
   function refreshMenuDock() {
     const dock = $('.dock');
@@ -449,6 +625,7 @@
       else if (e.target.closest('#addit')) {
         addLine({ key: id + '|' + (m.sizes ? size : ''), kind: 'item', itemId: id, name: m.name, desc: m.sizes ? { S: 'Small', M: 'Medium', L: 'Large' }[size] : '', emoji: m.emoji, price: unit(), qty });
         closeOverlay(); toast(`${m.emoji} ${esc(m.name)} added`); refreshMenuDock();
+        offerUpsell(m);
         return;
       } else return;
       sheet.innerHTML = `<div class="grab"></div>${html()}`;
@@ -581,6 +758,10 @@
         if (bagB && !$('.badge', bagB)) bagB.insertAdjacentHTML('beforeend', `<b class="badge pop" data-cart>${cartCount()}</b>`);
         refreshHint(); refreshCta();
         later(() => { B.phase = 'done'; refreshCta(); }, 1600);
+        const upsellTrigger = pre
+          ? { id: pre.id, cat: 'pizza', pairsWith: pre.pairsWith }
+          : { id: 'pizza', cat: 'pizza' };
+        later(() => offerUpsell(upsellTrigger), 400);
       }, 3200);
     }
 
@@ -702,6 +883,7 @@
       body.innerHTML = `<div class="page-pad" style="padding-bottom:160px">
         <h1 class="title" style="margin-bottom:14px">Your <em>order</em></h1>
         ${lines}
+        ${upsellStripHtml(2)}
         <div class="label">How would you like it?</div>
         ${modeSegHtml()}
         <div class="label">Your details</div>
@@ -737,6 +919,15 @@
         if (l.qty <= 0) S.cart.splice(+q.dataset.i, 1);
         if (l.qty > 20) l.qty = 20;
         save(); keep(draw); return;
+      }
+      const upsellBtn = e.target.closest('[data-upsell]');
+      if (upsellBtn) {
+        const item = MENU.find((x) => x.id === upsellBtn.dataset.upsell);
+        if (item && quickAddUpsellLine(item)) {
+          toast(`${item.emoji} ${esc(item.name)} added`);
+          keep(draw);
+        }
+        return;
       }
       const m = e.target.closest('[data-m]');
       if (m && !(S.tableLocked && S.table)) {

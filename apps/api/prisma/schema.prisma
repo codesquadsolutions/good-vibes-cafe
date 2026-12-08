@@ -57,16 +57,18 @@ model Space {
 }
 
 model CafeTable {
-  id        String    @id @default(uuid())
-  spaceId   String?   @map("space_id")
-  space     Space?    @relation(fields: [spaceId], references: [id], onDelete: SetNull)
-  label     String
-  seats     Int
-  sortOrder Int       @default(0) @map("sort_order")
-  active    Boolean   @default(true)
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
-  bookings  Booking[]
+  id          String    @id @default(uuid())
+  spaceId     String?   @map("space_id")
+  space       Space?    @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  label       String
+  /// Floor / kitchen number for QR ordering (1–99). Unique when set.
+  orderNumber Int?      @unique @map("order_number")
+  seats       Int
+  sortOrder   Int       @default(0) @map("sort_order")
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  bookings    Booking[]
 
   @@unique([spaceId, label])
   @@index([spaceId, active])

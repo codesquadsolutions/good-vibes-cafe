@@ -94,9 +94,15 @@ function generateBookingCode(): string {
   return `GV-${num}${suffix}`;
 }
 
+const orderNumberSchema = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? null : v),
+  z.coerce.number().int().min(1).max(99).nullable(),
+);
+
 const createTableSchema = z.object({
   spaceId: z.string().uuid().nullable().optional(),
   label: z.string().trim().min(1).max(60),
+  orderNumber: orderNumberSchema.optional().default(null),
   seats: z.coerce.number().int().min(1).max(80),
   sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
   active: z.boolean().optional().default(true),
@@ -105,6 +111,7 @@ const createTableSchema = z.object({
 const updateTableSchema = z.object({
   spaceId: z.string().uuid().nullable().optional(),
   label: z.string().trim().min(1).max(60).optional(),
+  orderNumber: orderNumberSchema.optional(),
   seats: z.coerce.number().int().min(1).max(80).optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional(),
   active: z.boolean().optional(),
@@ -955,6 +962,17 @@ router.post('/tables', async (req, res, next) => {
       });
     }
 
+    if (data.orderNumber != null) {
+      const orderClash = await prisma.cafeTable.findFirst({
+        where: { orderNumber: data.orderNumber },
+      });
+      if (orderClash) {
+        return res.status(409).json({
+          error: `Order QR #${data.orderNumber} is already used by "${orderClash.label}"`,
+        });
+      }
+    }
+
     const maxSort = await prisma.cafeTable.aggregate({
       where: spaceId ? { spaceId } : { spaceId: null },
       _max: { sortOrder: true },
@@ -965,6 +983,7 @@ router.post('/tables', async (req, res, next) => {
       data: {
         spaceId,
         label: data.label,
+        orderNumber: data.orderNumber ?? null,
         seats: data.seats,
         sortOrder,
         active: data.active ?? true,
@@ -1008,6 +1027,17 @@ router.patch('/tables/:id', async (req, res, next) => {
           error: nextSpaceId
             ? `Table "${nextLabel}" already exists in this space`
             : `Table "${nextLabel}" already exists`,
+        });
+      }
+    }
+
+    if (data.orderNumber !== undefined && data.orderNumber != null) {
+      const orderClash = await prisma.cafeTable.findFirst({
+        where: { orderNumber: data.orderNumber, id: { not: existing.id } },
+      });
+      if (orderClash) {
+        return res.status(409).json({
+          error: `Order QR #${data.orderNumber} is already used by "${orderClash.label}"`,
         });
       }
     }

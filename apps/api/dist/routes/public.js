@@ -5,6 +5,7 @@ const client_1 = require("@prisma/client");
 const zod_1 = require("zod");
 const prisma_1 = require("../lib/prisma");
 const bootstrap_1 = require("../lib/bootstrap");
+const foodOrders_1 = require("../lib/foodOrders");
 const router = (0, express_1.Router)();
 const createBookingSchema = zod_1.z.object({
     type: zod_1.z.nativeEnum(client_1.BookingType).default(client_1.BookingType.TABLE),
@@ -45,6 +46,312 @@ router.get('/spaces', async (_req, res, next) => {
             },
         });
         res.json({ spaces });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/menu', async (_req, res, next) => {
+    try {
+        const categories = await prisma_1.prisma.menuCategory.findMany({
+            where: { active: true },
+            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+            select: {
+                id: true,
+                slug: true,
+                name: true,
+                note: true,
+                sortOrder: true,
+                items: {
+                    where: { active: true },
+                    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+                    select: {
+                        id: true,
+                        name: true,
+                        price: true,
+                        note: true,
+                        sortOrder: true,
+                        available: true,
+                        catalogKey: true,
+                    },
+                },
+            },
+        });
+        res.json({ categories });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+/** Sold-out catalog keys for QR booking-app (CatalogHold + MenuItem.available=false) */
+router.get('/sold-out', async (_req, res, next) => {
+    try {
+        const [holds, unavailable] = await Promise.all([
+            prisma_1.prisma.catalogHold.findMany({ where: { held: true }, select: { key: true, name: true } }),
+            prisma_1.prisma.menuItem.findMany({
+                where: { available: false, active: true, catalogKey: { not: null } },
+                select: { catalogKey: true, name: true },
+            }),
+        ]);
+        const map = new Map();
+        for (const row of holds)
+            map.set(row.key, row.name);
+        for (const row of unavailable) {
+            if (row.catalogKey)
+                map.set(row.catalogKey, row.name);
+        }
+        res.json({
+            keys: Array.from(map.keys()),
+            items: Array.from(map.entries()).map(([key, name]) => ({ key, name })),
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+const createFoodOrderItemSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(1).max(140),
+    description: zod_1.z.string().trim().max(400).optional().nullable(),
+    quantity: zod_1.z.coerce.number().int().min(1).max(50),
+    unitPrice: zod_1.z.coerce.number().int().min(0).max(99999),
+    kind: zod_1.z.enum(['item', 'pizza']).optional().default('item'),
+    catalogKey: zod_1.z.string().trim().max(80).optional().nullable(),
+    meta: zod_1.z.record(zod_1.z.any()).optional().nullable(),
+});
+const createFoodOrderSchema = zod_1.z.object({
+    mode: zod_1.z.enum(['dine', 'pickup', 'delivery', 'DINE', 'PICKUP', 'DELIVERY']),
+    customerName: zod_1.z.string().trim().min(2).max(80),
+    customerPhone: zod_1.z
+        .string()
+        .trim()
+        .transform((v) => v.replace(/\D/g, ''))
+        .transform((v) => (v.length === 12 && v.startsWith('91') ? v.slice(2) : v))
+        .refine((v) => v.length === 10, 'Enter a valid 10-digit phone number'),
+    tableNumber: zod_1.z.coerce.number().int().min(1).max(99).optional().nullable(),
+    address: zod_1.z.string().trim().max(300).optional().nullable(),
+    items: zod_1.z.array(createFoodOrderItemSchema).min(1).max(40),
+});
+router.post('/orders', async (req, res, next) => {
+    try {
+        const data = createFoodOrderSchema.parse(req.body);
+        const mode = (0, foodOrders_1.parseFoodOrderMode)(data.mode);
+        if (!mode) {
+            return res.status(400).json({ error: 'Invalid order mode' });
+        }
+        if (mode === 'DINE' && !data.tableNumber) {
+            return res.status(400).json({ error: 'Table number is required for dine-in' });
+        }
+        if (mode === 'DELIVERY' && !String(data.address || '').trim()) {
+            return res.status(400).json({ error: 'Address is required for delivery' });
+        }
+        const catalogKeys = data.items
+            .map((item) => item.catalogKey)
+            .filter((key) => Boolean(key));
+        if (catalogKeys.length) {
+            const [holds, unavailable] = await Promise.all([
+                prisma_1.prisma.catalogHold.findMany({
+                    where: { key: { in: catalogKeys }, held: true },
+                    select: { key: true, name: true },
+                }),
+                prisma_1.prisma.menuItem.findMany({
+                    where: { catalogKey: { in: catalogKeys }, available: false },
+                    select: { catalogKey: true, name: true },
+                }),
+            ]);
+            const blocked = [...holds, ...unavailable.map((u) => ({ key: u.catalogKey, name: u.name }))];
+            if (blocked.length) {
+                return res.status(409).json({
+                    error: `Sold out: ${blocked.map((b) => b.name).join(', ')}`,
+                    soldOut: blocked.map((b) => b.key),
+                });
+            }
+        }
+        const total = data.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+        const result = await prisma_1.prisma.$transaction(async (tx) => {
+            let sessionId = null;
+            let round = null;
+            let session = null;
+            if (mode === 'DINE' && data.tableNumber) {
+                session = await (0, foodOrders_1.ensureDineSession)(tx, {
+                    tableNumber: data.tableNumber,
+                    customerName: data.customerName,
+                    customerPhone: data.customerPhone,
+                });
+                sessionId = session.id;
+                const maxRound = session.orders.reduce((max, o) => Math.max(max, o.round || 0), 0);
+                round = maxRound + 1;
+            }
+            const number = await (0, foodOrders_1.nextFoodOrderNumber)(tx);
+            const order = await tx.foodOrder.create({
+                data: {
+                    number,
+                    mode,
+                    status: client_1.FoodOrderStatus.SENT,
+                    customerName: data.customerName,
+                    customerPhone: data.customerPhone,
+                    tableNumber: mode === 'DINE' ? data.tableNumber ?? null : null,
+                    address: mode === 'DELIVERY' ? String(data.address || '').trim() : null,
+                    total,
+                    sessionId,
+                    round,
+                    items: {
+                        create: data.items.map((item) => ({
+                            name: item.name,
+                            description: item.description ?? null,
+                            quantity: item.quantity,
+                            unitPrice: item.unitPrice,
+                            lineTotal: item.quantity * item.unitPrice,
+                            kind: item.kind,
+                            catalogKey: item.catalogKey ?? null,
+                            meta: item.meta ?? undefined,
+                        })),
+                    },
+                },
+                include: {
+                    items: true,
+                    session: { select: { id: true, code: true, status: true } },
+                },
+            });
+            if (sessionId) {
+                session = await tx.tableSession.findUniqueOrThrow({
+                    where: { id: sessionId },
+                    include: foodOrders_1.sessionInclude,
+                });
+            }
+            return { order, session };
+        });
+        res.status(201).json({
+            order: (0, foodOrders_1.serializeFoodOrder)(result.order),
+            session: result.session ? (0, foodOrders_1.serializeTableSession)(result.session) : null,
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/sessions/table/:tableNumber', async (req, res, next) => {
+    try {
+        const tableNumber = Number(req.params.tableNumber);
+        if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 99) {
+            return res.status(400).json({ error: 'Invalid table number' });
+        }
+        const phone = String(req.query.phone || '')
+            .replace(/\D/g, '')
+            .replace(/^91(?=\d{10}$)/, '');
+        const session = await prisma_1.prisma.tableSession.findFirst({
+            where: {
+                tableNumber,
+                status: { in: [client_1.TableSessionStatus.OPEN, client_1.TableSessionStatus.BILL_REQUESTED] },
+                ...(phone.length === 10 ? { customerPhone: phone } : {}),
+            },
+            orderBy: { createdAt: 'desc' },
+            include: foodOrders_1.sessionInclude,
+        });
+        if (!session) {
+            return res.status(404).json({ error: 'No open tab for this table' });
+        }
+        res.json({ session: (0, foodOrders_1.serializeTableSession)(session) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/sessions/:idOrCode', async (req, res, next) => {
+    try {
+        const raw = String(req.params.idOrCode || '').trim();
+        const session = await prisma_1.prisma.tableSession.findFirst({
+            where: { OR: [{ id: raw }, { code: raw.toUpperCase() }] },
+            include: foodOrders_1.sessionInclude,
+        });
+        if (!session) {
+            return res.status(404).json({ error: 'Table session not found' });
+        }
+        res.json({ session: (0, foodOrders_1.serializeTableSession)(session) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/sessions/:idOrCode/request-bill', async (req, res, next) => {
+    try {
+        const raw = String(req.params.idOrCode || '').trim();
+        const session = await prisma_1.prisma.tableSession.findFirst({
+            where: { OR: [{ id: raw }, { code: raw.toUpperCase() }] },
+            include: foodOrders_1.sessionInclude,
+        });
+        if (!session) {
+            return res.status(404).json({ error: 'Table session not found' });
+        }
+        if (session.status === client_1.TableSessionStatus.PAID || session.status === client_1.TableSessionStatus.CLOSED) {
+            return res.status(409).json({ error: 'This table tab is already closed' });
+        }
+        if (session.status === client_1.TableSessionStatus.CANCELLED) {
+            return res.status(409).json({ error: 'This table tab was cancelled' });
+        }
+        const active = session.orders.filter((o) => o.status !== client_1.FoodOrderStatus.CANCELLED);
+        if (!active.length) {
+            return res.status(409).json({ error: 'Nothing to bill yet — order something first' });
+        }
+        const updated = await prisma_1.prisma.tableSession.update({
+            where: { id: session.id },
+            data: {
+                status: client_1.TableSessionStatus.BILL_REQUESTED,
+                billRequestedAt: new Date(),
+            },
+            include: foodOrders_1.sessionInclude,
+        });
+        res.json({ session: (0, foodOrders_1.serializeTableSession)(updated) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/orders/:idOrNumber', async (req, res, next) => {
+    try {
+        const raw = String(req.params.idOrNumber || '').trim();
+        const asNumber = /^\d+$/.test(raw) ? Number(raw) : null;
+        const order = await prisma_1.prisma.foodOrder.findFirst({
+            where: asNumber != null ? { number: asNumber } : { id: raw },
+            include: {
+                items: true,
+                session: { select: { id: true, code: true, status: true } },
+            },
+        });
+        if (!order) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+        res.json({ order: (0, foodOrders_1.serializeFoodOrder)(order) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/orders/:idOrNumber/cancel', async (req, res, next) => {
+    try {
+        const raw = String(req.params.idOrNumber || '').trim();
+        const asNumber = /^\d+$/.test(raw) ? Number(raw) : null;
+        const order = await prisma_1.prisma.foodOrder.findFirst({
+            where: asNumber != null ? { number: asNumber } : { id: raw },
+            include: {
+                items: true,
+                session: { select: { id: true, code: true, status: true } },
+            },
+        });
+        if (!order) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+        if (order.status !== client_1.FoodOrderStatus.SENT) {
+            return res.status(409).json({ error: 'Order can only be cancelled before the kitchen starts' });
+        }
+        const updated = await prisma_1.prisma.foodOrder.update({
+            where: { id: order.id },
+            data: { status: client_1.FoodOrderStatus.CANCELLED, cancelledAt: new Date() },
+            include: {
+                items: true,
+                session: { select: { id: true, code: true, status: true } },
+            },
+        });
+        res.json({ order: (0, foodOrders_1.serializeFoodOrder)(updated) });
     }
     catch (err) {
         next(err);

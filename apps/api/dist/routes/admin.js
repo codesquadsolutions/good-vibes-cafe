@@ -9,10 +9,31 @@ const client_1 = require("@prisma/client");
 const zod_1 = require("zod");
 const prisma_1 = require("../lib/prisma");
 const auth_1 = require("../middleware/auth");
+const adminAccess_1 = require("../lib/adminAccess");
+const foodOrders_1 = require("../lib/foodOrders");
 const router = (0, express_1.Router)();
 const loginSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
     password: zod_1.z.string().min(4),
+});
+const adminRoleSchema = zod_1.z.enum(['OWNER', 'MANAGER', 'STAFF']);
+const menuAccessSchema = zod_1.z
+    .array(zod_1.z.enum(adminAccess_1.ADMIN_MENU_KEYS))
+    .min(1)
+    .max(adminAccess_1.ADMIN_MENU_KEYS.length);
+const createAdminUserSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(2).max(120),
+    email: zod_1.z.string().trim().email().max(160),
+    password: zod_1.z.string().min(6).max(100),
+    role: adminRoleSchema.optional().default('MANAGER'),
+    menuAccess: menuAccessSchema.optional(),
+});
+const updateAdminUserSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(2).max(120).optional(),
+    email: zod_1.z.string().trim().email().max(160).optional(),
+    password: zod_1.z.string().min(6).max(100).optional(),
+    role: adminRoleSchema.optional(),
+    menuAccess: menuAccessSchema.nullable().optional(),
 });
 const updateBookingSchema = zod_1.z.object({
     status: zod_1.z.nativeEnum(client_1.BookingStatus).optional(),
@@ -46,9 +67,11 @@ function generateBookingCode() {
     const suffix = letters[Math.floor(Math.random() * letters.length)];
     return `GV-${num}${suffix}`;
 }
+const orderNumberSchema = zod_1.z.preprocess((v) => (v === '' || v === null || v === undefined ? null : v), zod_1.z.coerce.number().int().min(1).max(99).nullable());
 const createTableSchema = zod_1.z.object({
     spaceId: zod_1.z.string().uuid().nullable().optional(),
     label: zod_1.z.string().trim().min(1).max(60),
+    orderNumber: orderNumberSchema.optional().default(null),
     seats: zod_1.z.coerce.number().int().min(1).max(80),
     sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional().default(0),
     active: zod_1.z.boolean().optional().default(true),
@@ -56,6 +79,7 @@ const createTableSchema = zod_1.z.object({
 const updateTableSchema = zod_1.z.object({
     spaceId: zod_1.z.string().uuid().nullable().optional(),
     label: zod_1.z.string().trim().min(1).max(60).optional(),
+    orderNumber: orderNumberSchema.optional(),
     seats: zod_1.z.coerce.number().int().min(1).max(80).optional(),
     sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional(),
     active: zod_1.z.boolean().optional(),
@@ -98,6 +122,68 @@ const offerSchema = zod_1.z.object({
     validUntil: zod_1.z.string().trim().max(32).nullable().optional(),
     active: zod_1.z.boolean().optional().default(true),
 });
+const createMenuCategorySchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(2).max(120),
+    slug: slugSchema.optional(),
+    note: zod_1.z.string().trim().max(300).nullable().optional(),
+    sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional().default(0),
+    active: zod_1.z.boolean().optional().default(true),
+});
+const updateMenuCategorySchema = createMenuCategorySchema.partial();
+const menuPriceSchema = zod_1.z
+    .union([zod_1.z.coerce.number().int().min(0).max(99999), zod_1.z.null()])
+    .optional();
+const createMenuItemSchema = zod_1.z.object({
+    categoryId: zod_1.z.string().uuid(),
+    name: zod_1.z.string().trim().min(1).max(140),
+    price: menuPriceSchema,
+    note: zod_1.z.string().trim().max(300).nullable().optional(),
+    sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional().default(0),
+    active: zod_1.z.boolean().optional().default(true),
+    available: zod_1.z.boolean().optional().default(true),
+    catalogKey: zod_1.z.string().trim().min(1).max(80).nullable().optional(),
+});
+const updateMenuItemSchema = zod_1.z.object({
+    categoryId: zod_1.z.string().uuid().optional(),
+    name: zod_1.z.string().trim().min(1).max(140).optional(),
+    price: menuPriceSchema,
+    note: zod_1.z.string().trim().max(300).nullable().optional(),
+    sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional(),
+    active: zod_1.z.boolean().optional(),
+    available: zod_1.z.boolean().optional(),
+    catalogKey: zod_1.z.string().trim().min(1).max(80).nullable().optional(),
+});
+const updateFoodOrderSchema = zod_1.z.object({
+    status: zod_1.z
+        .enum(['SENT', 'PREPARING', 'READY', 'SERVED', 'CANCELLED', 'sent', 'preparing', 'ready', 'served', 'cancelled'])
+        .optional(),
+    adminNotes: zod_1.z.string().trim().max(500).nullable().optional(),
+});
+const updateTableSessionSchema = zod_1.z.object({
+    status: zod_1.z
+        .enum([
+        'OPEN',
+        'BILL_REQUESTED',
+        'PAID',
+        'CLOSED',
+        'CANCELLED',
+        'open',
+        'bill_requested',
+        'paid',
+        'closed',
+        'cancelled',
+    ])
+        .optional(),
+});
+const catalogHoldSchema = zod_1.z.object({
+    key: zod_1.z.string().trim().min(1).max(80),
+    name: zod_1.z.string().trim().min(1).max(140),
+    held: zod_1.z.boolean(),
+});
+const orderWithSessionInclude = {
+    items: true,
+    session: { select: { id: true, code: true, status: true } },
+};
 router.post('/login', async (req, res, next) => {
     try {
         const { email, password } = loginSchema.parse(req.body);
@@ -111,15 +197,18 @@ router.post('/login', async (req, res, next) => {
         if (!valid) {
             return res.status(401).json({ error: 'Invalid email or password' });
         }
+        const menuAccess = (0, adminAccess_1.resolveMenuAccess)(admin.role, admin.menuAccess);
         const token = (0, auth_1.signAdminToken)({
             sub: admin.id,
             email: admin.email,
             name: admin.name,
             role: admin.role,
+            menuAccess,
         });
         res.json({
             token,
-            admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
+            admin: (0, adminAccess_1.serializeAdminUser)(admin),
+            menuOptions: adminAccess_1.ADMIN_MENU_KEYS.map((key) => ({ key, label: adminAccess_1.ADMIN_MENU_LABELS[key] })),
         });
     }
     catch (err) {
@@ -127,8 +216,142 @@ router.post('/login', async (req, res, next) => {
     }
 });
 router.use(auth_1.adminAuthMiddleware);
-router.get('/me', (req, res) => {
-    res.json({ admin: req.admin });
+router.get('/me', async (req, res, next) => {
+    try {
+        const admin = await prisma_1.prisma.adminUser.findUnique({ where: { id: req.admin.sub } });
+        if (!admin) {
+            return res.status(401).json({ error: 'Admin account no longer exists' });
+        }
+        res.json({
+            admin: (0, adminAccess_1.serializeAdminUser)(admin),
+            menuOptions: adminAccess_1.ADMIN_MENU_KEYS.map((key) => ({ key, label: adminAccess_1.ADMIN_MENU_LABELS[key] })),
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/users', auth_1.requireUserManager, async (_req, res, next) => {
+    try {
+        const users = await prisma_1.prisma.adminUser.findMany({
+            orderBy: [{ role: 'asc' }, { name: 'asc' }],
+        });
+        res.json({
+            users: users.map(adminAccess_1.serializeAdminUser),
+            menuOptions: adminAccess_1.ADMIN_MENU_KEYS.map((key) => ({ key, label: adminAccess_1.ADMIN_MENU_LABELS[key] })),
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/users', auth_1.requireUserManager, async (req, res, next) => {
+    try {
+        const data = createAdminUserSchema.parse(req.body);
+        if (data.role === 'OWNER' && req.admin?.role !== 'OWNER') {
+            return res.status(403).json({ error: 'Only an owner can create another owner' });
+        }
+        const email = data.email.toLowerCase().trim();
+        const existing = await prisma_1.prisma.adminUser.findUnique({ where: { email } });
+        if (existing) {
+            return res.status(409).json({ error: 'An account with this email already exists' });
+        }
+        const menuAccess = data.role === 'OWNER'
+            ? null
+            : (0, adminAccess_1.parseMenuAccess)(data.menuAccess) ||
+                (0, adminAccess_1.resolveMenuAccess)('MANAGER', null).filter((key) => key !== 'users');
+        const passwordHash = await bcryptjs_1.default.hash(data.password, 10);
+        const user = await prisma_1.prisma.adminUser.create({
+            data: {
+                name: data.name,
+                email,
+                passwordHash,
+                role: data.role,
+                menuAccess: menuAccess ?? client_1.Prisma.JsonNull,
+            },
+        });
+        res.status(201).json({ user: (0, adminAccess_1.serializeAdminUser)(user) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/users/:id', auth_1.requireUserManager, async (req, res, next) => {
+    try {
+        const userId = String(req.params.id);
+        const data = updateAdminUserSchema.parse(req.body);
+        const target = await prisma_1.prisma.adminUser.findUnique({ where: { id: userId } });
+        if (!target) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        if (target.role === 'OWNER' && req.admin?.role !== 'OWNER' && req.admin?.sub !== target.id) {
+            return res.status(403).json({ error: 'Only an owner can edit owner accounts' });
+        }
+        if (data.role === 'OWNER' && req.admin?.role !== 'OWNER') {
+            return res.status(403).json({ error: 'Only an owner can assign the owner role' });
+        }
+        const nextRole = data.role ?? target.role;
+        let nextMenuAccess;
+        if (nextRole === 'OWNER') {
+            nextMenuAccess = client_1.Prisma.JsonNull;
+        }
+        else if (data.menuAccess !== undefined) {
+            const parsed = (0, adminAccess_1.parseMenuAccess)(data.menuAccess);
+            if (!parsed || parsed.length === 0) {
+                return res.status(400).json({ error: 'Select at least one menu permission' });
+            }
+            nextMenuAccess = parsed;
+        }
+        if (data.email) {
+            const email = data.email.toLowerCase().trim();
+            if (email !== target.email) {
+                const clash = await prisma_1.prisma.adminUser.findUnique({ where: { email } });
+                if (clash) {
+                    return res.status(409).json({ error: 'An account with this email already exists' });
+                }
+            }
+        }
+        const user = await prisma_1.prisma.adminUser.update({
+            where: { id: target.id },
+            data: {
+                ...(data.name ? { name: data.name } : {}),
+                ...(data.email ? { email: data.email.toLowerCase().trim() } : {}),
+                ...(data.role ? { role: data.role } : {}),
+                ...(data.password ? { passwordHash: await bcryptjs_1.default.hash(data.password, 10) } : {}),
+                ...(nextMenuAccess !== undefined ? { menuAccess: nextMenuAccess } : {}),
+            },
+        });
+        res.json({ user: (0, adminAccess_1.serializeAdminUser)(user) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/users/:id', auth_1.requireUserManager, async (req, res, next) => {
+    try {
+        const userId = String(req.params.id);
+        const target = await prisma_1.prisma.adminUser.findUnique({ where: { id: userId } });
+        if (!target) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        if (req.admin?.sub === target.id) {
+            return res.status(400).json({ error: 'You cannot delete your own account' });
+        }
+        if (target.role === 'OWNER') {
+            const ownerCount = await prisma_1.prisma.adminUser.count({ where: { role: 'OWNER' } });
+            if (ownerCount <= 1) {
+                return res.status(400).json({ error: 'At least one owner account is required' });
+            }
+            if (req.admin?.role !== 'OWNER') {
+                return res.status(403).json({ error: 'Only an owner can delete owner accounts' });
+            }
+        }
+        await prisma_1.prisma.adminUser.delete({ where: { id: target.id } });
+        res.json({ ok: true });
+    }
+    catch (err) {
+        next(err);
+    }
 });
 function cafeDateParts(date = new Date()) {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -162,7 +385,9 @@ router.get('/stats', async (_req, res, next) => {
         const weekStart = startOfWeekMonday(today);
         const weekDays = Array.from({ length: 7 }, (_, i) => addDaysIso(weekStart, i));
         const weekEnd = weekDays[6];
-        const [totalBookings, pendingCount, todayCount, celebrationEventCount, byTypeRaw, byUtmRaw, offers, weekBookings, seatedToday, completedToday, confirmedToday, activeTableCount,] = await Promise.all([
+        const dayStart = (0, foodOrders_1.startOfCafeDayUtc)(today);
+        const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+        const [totalBookings, pendingCount, todayCount, celebrationEventCount, byTypeRaw, byUtmRaw, offers, weekBookings, seatedToday, completedToday, confirmedToday, activeTableCount, openSessions, closedSessionsToday, billsRequested, activeKitchenOrders,] = await Promise.all([
             prisma_1.prisma.booking.count(),
             prisma_1.prisma.booking.count({ where: { status: 'PENDING' } }),
             prisma_1.prisma.booking.count({
@@ -215,14 +440,38 @@ router.get('/stats', async (_req, res, next) => {
                 where: { date: today, status: 'CONFIRMED' },
             }),
             prisma_1.prisma.cafeTable.count({ where: { active: true } }),
+            // QR dine-in floor (booking-app table tabs)
+            prisma_1.prisma.tableSession.findMany({
+                where: { status: { in: foodOrders_1.ACTIVE_SESSION_STATUSES } },
+                select: { id: true, tableNumber: true, status: true },
+            }),
+            prisma_1.prisma.tableSession.count({
+                where: {
+                    status: { in: [client_1.TableSessionStatus.PAID, client_1.TableSessionStatus.CLOSED] },
+                    OR: [
+                        { closedAt: { gte: dayStart, lt: dayEnd } },
+                        { paidAt: { gte: dayStart, lt: dayEnd } },
+                        { updatedAt: { gte: dayStart, lt: dayEnd } },
+                    ],
+                },
+            }),
+            prisma_1.prisma.tableSession.count({ where: { status: client_1.TableSessionStatus.BILL_REQUESTED } }),
+            prisma_1.prisma.foodOrder.count({ where: { status: { in: foodOrders_1.ACTIVE_KITCHEN_STATUSES } } }),
         ]);
         const totalRedemptions = offers.reduce((sum, o) => sum + o.redemptionCount, 0);
         const weekTablesBooked = weekBookings.filter((b) => b.type === 'TABLE').length;
         const weekSpacesBooked = weekBookings.filter((b) => ['CELEBRATION', 'MEETING', 'EVENT'].includes(b.type)).length;
         const weekGuests = weekBookings.reduce((sum, b) => sum + b.guestCount, 0);
         const weekTotal = weekBookings.length;
-        const activeTables = new Set(seatedToday.map((b) => b.tableId).filter((id) => Boolean(id))).size;
-        const guestsOnFloor = seatedToday.reduce((sum, b) => sum + b.guestCount, 0);
+        const bookingActiveTables = new Set(seatedToday.map((b) => b.tableId).filter((id) => Boolean(id))).size;
+        const orderingActiveTables = new Set(openSessions.map((s) => s.tableNumber)).size;
+        // Prefer live QR tabs; fall back to reservation "seated" if no open tabs
+        const activeTables = orderingActiveTables || bookingActiveTables;
+        const guestsFromBookings = seatedToday.reduce((sum, b) => sum + b.guestCount, 0);
+        // Sessions don't store party size — count open tabs as parties on floor
+        const guestsOnFloor = guestsFromBookings || openSessions.length;
+        const completedTables = closedSessionsToday || completedToday;
+        const floorAttention = pendingCount + billsRequested;
         const floorOccupancyPct = activeTableCount > 0 ? Math.min(100, Math.round((activeTables / activeTableCount) * 100)) : 0;
         const calendar = weekDays.map((date) => {
             const dayBookings = weekBookings.filter((b) => b.date === date);
@@ -267,8 +516,12 @@ router.get('/stats', async (_req, res, next) => {
             },
             floor: {
                 activeTables,
-                completedTables: completedToday,
-                pendingCount,
+                completedTables,
+                pendingCount: floorAttention,
+                bookingPending: pendingCount,
+                billsRequested,
+                openTabs: openSessions.length,
+                activeKitchenOrders,
                 confirmedToday,
                 guestsOnFloor,
                 activeTableCount,
@@ -592,6 +845,16 @@ router.post('/tables', async (req, res, next) => {
                     : `Table "${data.label}" already exists`,
             });
         }
+        if (data.orderNumber != null) {
+            const orderClash = await prisma_1.prisma.cafeTable.findFirst({
+                where: { orderNumber: data.orderNumber },
+            });
+            if (orderClash) {
+                return res.status(409).json({
+                    error: `Order QR #${data.orderNumber} is already used by "${orderClash.label}"`,
+                });
+            }
+        }
         const maxSort = await prisma_1.prisma.cafeTable.aggregate({
             where: spaceId ? { spaceId } : { spaceId: null },
             _max: { sortOrder: true },
@@ -601,6 +864,7 @@ router.post('/tables', async (req, res, next) => {
             data: {
                 spaceId,
                 label: data.label,
+                orderNumber: data.orderNumber ?? null,
                 seats: data.seats,
                 sortOrder,
                 active: data.active ?? true,
@@ -641,6 +905,16 @@ router.patch('/tables/:id', async (req, res, next) => {
                     error: nextSpaceId
                         ? `Table "${nextLabel}" already exists in this space`
                         : `Table "${nextLabel}" already exists`,
+                });
+            }
+        }
+        if (data.orderNumber !== undefined && data.orderNumber != null) {
+            const orderClash = await prisma_1.prisma.cafeTable.findFirst({
+                where: { orderNumber: data.orderNumber, id: { not: existing.id } },
+            });
+            if (orderClash) {
+                return res.status(409).json({
+                    error: `Order QR #${data.orderNumber} is already used by "${orderClash.label}"`,
                 });
             }
         }
@@ -760,6 +1034,405 @@ router.post('/offers/:id/redeem', async (req, res, next) => {
             data: { redemptionCount: { increment: 1 } },
         });
         res.json({ offer });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/menu/categories', async (_req, res, next) => {
+    try {
+        const categories = await prisma_1.prisma.menuCategory.findMany({
+            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+            include: {
+                items: {
+                    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+                },
+            },
+        });
+        res.json({ categories });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/menu/categories', async (req, res, next) => {
+    try {
+        const data = createMenuCategorySchema.parse(req.body);
+        const slug = data.slug || slugifyName(data.name);
+        if (!slug) {
+            return res.status(400).json({ error: 'Could not generate a slug from the category name' });
+        }
+        const existing = await prisma_1.prisma.menuCategory.findUnique({ where: { slug } });
+        if (existing) {
+            return res.status(409).json({ error: `A category with slug "${slug}" already exists` });
+        }
+        const maxSort = await prisma_1.prisma.menuCategory.aggregate({ _max: { sortOrder: true } });
+        const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+        const category = await prisma_1.prisma.menuCategory.create({
+            data: {
+                name: data.name,
+                slug,
+                note: data.note ?? null,
+                sortOrder,
+                active: data.active ?? true,
+            },
+            include: { items: true },
+        });
+        res.status(201).json({ category });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/menu/categories/:id', async (req, res, next) => {
+    try {
+        const data = updateMenuCategorySchema.parse(req.body);
+        if (data.slug) {
+            const clash = await prisma_1.prisma.menuCategory.findFirst({
+                where: { slug: data.slug, id: { not: req.params.id } },
+            });
+            if (clash) {
+                return res.status(409).json({ error: `A category with slug "${data.slug}" already exists` });
+            }
+        }
+        const category = await prisma_1.prisma.menuCategory.update({
+            where: { id: req.params.id },
+            data: {
+                ...(data.name !== undefined ? { name: data.name } : {}),
+                ...(data.slug !== undefined ? { slug: data.slug } : {}),
+                ...(data.note !== undefined ? { note: data.note } : {}),
+                ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+                ...(data.active !== undefined ? { active: data.active } : {}),
+            },
+            include: {
+                items: {
+                    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+                },
+            },
+        });
+        res.json({ category });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/menu/categories/:id', async (req, res, next) => {
+    try {
+        const category = await prisma_1.prisma.menuCategory.findUnique({
+            where: { id: req.params.id },
+            include: { _count: { select: { items: true } } },
+        });
+        if (!category) {
+            return res.status(404).json({ error: 'Menu category not found' });
+        }
+        await prisma_1.prisma.menuCategory.delete({ where: { id: req.params.id } });
+        res.json({ ok: true, deletedItems: category._count.items });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/menu/items', async (req, res, next) => {
+    try {
+        const data = createMenuItemSchema.parse(req.body);
+        const category = await prisma_1.prisma.menuCategory.findUnique({ where: { id: data.categoryId } });
+        if (!category) {
+            return res.status(404).json({ error: 'Menu category not found' });
+        }
+        const maxSort = await prisma_1.prisma.menuItem.aggregate({
+            where: { categoryId: data.categoryId },
+            _max: { sortOrder: true },
+        });
+        const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+        const item = await prisma_1.prisma.menuItem.create({
+            data: {
+                categoryId: data.categoryId,
+                name: data.name,
+                price: data.price ?? null,
+                note: data.note ?? null,
+                sortOrder,
+                active: data.active ?? true,
+                available: data.available ?? true,
+                catalogKey: data.catalogKey ?? null,
+            },
+            include: {
+                category: { select: { id: true, name: true, slug: true } },
+            },
+        });
+        res.status(201).json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/menu/items/:id', async (req, res, next) => {
+    try {
+        const data = updateMenuItemSchema.parse(req.body);
+        const existing = await prisma_1.prisma.menuItem.findUnique({ where: { id: req.params.id } });
+        if (!existing) {
+            return res.status(404).json({ error: 'Menu item not found' });
+        }
+        if (data.categoryId) {
+            const category = await prisma_1.prisma.menuCategory.findUnique({ where: { id: data.categoryId } });
+            if (!category) {
+                return res.status(404).json({ error: 'Menu category not found' });
+            }
+        }
+        const item = await prisma_1.prisma.menuItem.update({
+            where: { id: req.params.id },
+            data: {
+                ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
+                ...(data.name !== undefined ? { name: data.name } : {}),
+                ...(data.price !== undefined ? { price: data.price } : {}),
+                ...(data.note !== undefined ? { note: data.note } : {}),
+                ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+                ...(data.active !== undefined ? { active: data.active } : {}),
+                ...(data.available !== undefined ? { available: data.available } : {}),
+                ...(data.catalogKey !== undefined ? { catalogKey: data.catalogKey } : {}),
+            },
+            include: {
+                category: { select: { id: true, name: true, slug: true } },
+            },
+        });
+        res.json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/menu/items/:id', async (req, res, next) => {
+    try {
+        const existing = await prisma_1.prisma.menuItem.findUnique({ where: { id: req.params.id } });
+        if (!existing) {
+            return res.status(404).json({ error: 'Menu item not found' });
+        }
+        await prisma_1.prisma.menuItem.delete({ where: { id: req.params.id } });
+        res.json({ ok: true });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/orders/kitchen', async (_req, res, next) => {
+    try {
+        const orders = await prisma_1.prisma.foodOrder.findMany({
+            where: { status: { in: foodOrders_1.ACTIVE_KITCHEN_STATUSES } },
+            include: orderWithSessionInclude,
+            orderBy: [{ createdAt: 'asc' }],
+        });
+        res.json({
+            orders: orders.map(foodOrders_1.serializeFoodOrder),
+            counts: {
+                sent: orders.filter((o) => o.status === client_1.FoodOrderStatus.SENT).length,
+                preparing: orders.filter((o) => o.status === client_1.FoodOrderStatus.PREPARING).length,
+                ready: orders.filter((o) => o.status === client_1.FoodOrderStatus.READY).length,
+            },
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/orders/stats', async (_req, res, next) => {
+    try {
+        const dayStart = (0, foodOrders_1.startOfCafeDayUtc)();
+        const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+        const whereToday = {
+            createdAt: { gte: dayStart, lt: dayEnd },
+        };
+        const [todayOrders, activeKitchen, cancelledToday, revenueAgg, openTabs, billsRequested] = await Promise.all([
+            prisma_1.prisma.foodOrder.count({ where: whereToday }),
+            prisma_1.prisma.foodOrder.count({ where: { status: { in: foodOrders_1.ACTIVE_KITCHEN_STATUSES } } }),
+            prisma_1.prisma.foodOrder.count({
+                where: { ...whereToday, status: client_1.FoodOrderStatus.CANCELLED },
+            }),
+            prisma_1.prisma.foodOrder.aggregate({
+                where: {
+                    ...whereToday,
+                    status: {
+                        in: [
+                            client_1.FoodOrderStatus.READY,
+                            client_1.FoodOrderStatus.SERVED,
+                            client_1.FoodOrderStatus.PREPARING,
+                            client_1.FoodOrderStatus.SENT,
+                        ],
+                    },
+                },
+                _sum: { total: true },
+            }),
+            prisma_1.prisma.tableSession.count({ where: { status: { in: foodOrders_1.ACTIVE_SESSION_STATUSES } } }),
+            prisma_1.prisma.tableSession.count({ where: { status: client_1.TableSessionStatus.BILL_REQUESTED } }),
+        ]);
+        const byStatus = await prisma_1.prisma.foodOrder.groupBy({
+            by: ['status'],
+            where: whereToday,
+            _count: { _all: true },
+            _sum: { total: true },
+        });
+        res.json({
+            date: (0, foodOrders_1.cafeToday)(),
+            todayOrders,
+            activeKitchen,
+            cancelledToday,
+            revenueToday: revenueAgg._sum.total || 0,
+            openTabs,
+            billsRequested,
+            byStatus: byStatus.map((row) => ({
+                status: row.status.toLowerCase(),
+                count: row._count._all,
+                total: row._sum.total || 0,
+            })),
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/orders', async (req, res, next) => {
+    try {
+        const statusRaw = req.query.status ? String(req.query.status) : '';
+        const modeRaw = req.query.mode ? String(req.query.mode).toUpperCase() : '';
+        const q = req.query.q ? String(req.query.q).trim() : '';
+        const todayOnly = String(req.query.today || '') === '1' || String(req.query.today || '') === 'true';
+        const where = {};
+        if (statusRaw && statusRaw.toUpperCase() !== 'ALL') {
+            const status = (0, foodOrders_1.parseFoodOrderStatus)(statusRaw);
+            if (status)
+                where.status = status;
+        }
+        if (modeRaw === 'DINE' || modeRaw === 'PICKUP' || modeRaw === 'DELIVERY') {
+            where.mode = modeRaw;
+        }
+        if (todayOnly) {
+            const dayStart = (0, foodOrders_1.startOfCafeDayUtc)();
+            where.createdAt = { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) };
+        }
+        if (q) {
+            const asNumber = /^\d+$/.test(q) ? Number(q) : null;
+            where.OR = [
+                { customerName: { contains: q, mode: 'insensitive' } },
+                { customerPhone: { contains: q } },
+                ...(asNumber != null ? [{ number: asNumber }] : []),
+            ];
+        }
+        const orders = await prisma_1.prisma.foodOrder.findMany({
+            where,
+            include: orderWithSessionInclude,
+            orderBy: [{ createdAt: 'desc' }],
+            take: 200,
+        });
+        res.json({ orders: orders.map(foodOrders_1.serializeFoodOrder) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/orders/:id', async (req, res, next) => {
+    try {
+        const data = updateFoodOrderSchema.parse(req.body);
+        const existing = await prisma_1.prisma.foodOrder.findUnique({
+            where: { id: req.params.id },
+            include: orderWithSessionInclude,
+        });
+        if (!existing) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+        const nextStatus = data.status ? (0, foodOrders_1.parseFoodOrderStatus)(data.status) : null;
+        const updated = await prisma_1.prisma.foodOrder.update({
+            where: { id: existing.id },
+            data: {
+                ...(nextStatus ? { status: nextStatus, ...(0, foodOrders_1.statusTimestamps)(nextStatus) } : {}),
+                ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
+            },
+            include: orderWithSessionInclude,
+        });
+        res.json({ order: (0, foodOrders_1.serializeFoodOrder)(updated) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/sessions', async (req, res, next) => {
+    try {
+        const statusRaw = req.query.status ? String(req.query.status) : 'active';
+        const where = {};
+        if (statusRaw === 'active' || statusRaw === 'ACTIVE') {
+            where.status = { in: foodOrders_1.ACTIVE_SESSION_STATUSES };
+        }
+        else if (statusRaw && statusRaw.toUpperCase() !== 'ALL') {
+            const status = (0, foodOrders_1.parseTableSessionStatus)(statusRaw);
+            if (status)
+                where.status = status;
+        }
+        const sessions = await prisma_1.prisma.tableSession.findMany({
+            where,
+            include: foodOrders_1.sessionInclude,
+            orderBy: [{ updatedAt: 'desc' }],
+            take: 100,
+        });
+        res.json({ sessions: sessions.map(foodOrders_1.serializeTableSession) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/sessions/:id', async (req, res, next) => {
+    try {
+        const data = updateTableSessionSchema.parse(req.body);
+        const existing = await prisma_1.prisma.tableSession.findUnique({
+            where: { id: req.params.id },
+            include: foodOrders_1.sessionInclude,
+        });
+        if (!existing) {
+            return res.status(404).json({ error: 'Table session not found' });
+        }
+        const nextStatus = data.status ? (0, foodOrders_1.parseTableSessionStatus)(data.status) : null;
+        const now = new Date();
+        const updated = await prisma_1.prisma.tableSession.update({
+            where: { id: existing.id },
+            data: {
+                ...(nextStatus
+                    ? {
+                        status: nextStatus,
+                        ...(nextStatus === client_1.TableSessionStatus.BILL_REQUESTED
+                            ? { billRequestedAt: existing.billRequestedAt || now }
+                            : {}),
+                        ...(nextStatus === client_1.TableSessionStatus.PAID ? { paidAt: now } : {}),
+                        ...(nextStatus === client_1.TableSessionStatus.CLOSED
+                            ? { closedAt: now, paidAt: existing.paidAt || now }
+                            : {}),
+                        ...(nextStatus === client_1.TableSessionStatus.OPEN
+                            ? { billRequestedAt: null, paidAt: null, closedAt: null }
+                            : {}),
+                    }
+                    : {}),
+            },
+            include: foodOrders_1.sessionInclude,
+        });
+        res.json({ session: (0, foodOrders_1.serializeTableSession)(updated) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/catalog-holds', async (_req, res, next) => {
+    try {
+        const holds = await prisma_1.prisma.catalogHold.findMany({ orderBy: { name: 'asc' } });
+        res.json({ holds });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.put('/catalog-holds/:key', async (req, res, next) => {
+    try {
+        const data = catalogHoldSchema.parse({ ...req.body, key: req.params.key });
+        const hold = await prisma_1.prisma.catalogHold.upsert({
+            where: { key: data.key },
+            create: { key: data.key, name: data.name, held: data.held },
+            update: { name: data.name, held: data.held },
+        });
+        res.json({ hold });
     }
     catch (err) {
         next(err);

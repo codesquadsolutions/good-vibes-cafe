@@ -564,6 +564,7 @@ export default function App() {
 
   const [editingTableId, setEditingTableId] = useState(null);
   const [tableLabel, setTableLabel] = useState('');
+  const [tableOrderNumber, setTableOrderNumber] = useState('');
   const [tableSeats, setTableSeats] = useState(4);
   const [savingTable, setSavingTable] = useState(false);
   const [linkingSpaceId, setLinkingSpaceId] = useState('');
@@ -933,6 +934,7 @@ export default function App() {
   const resetTableForm = () => {
     setEditingTableId(null);
     setTableLabel('');
+    setTableOrderNumber('');
     setTableSeats(4);
     setShowTableForm(false);
   };
@@ -940,6 +942,7 @@ export default function App() {
   const startCreateTable = () => {
     setEditingTableId(null);
     setTableLabel('');
+    setTableOrderNumber('');
     setTableSeats(4);
     setShowTableForm(true);
   };
@@ -947,6 +950,11 @@ export default function App() {
   const startEditTable = (table) => {
     setEditingTableId(table.id);
     setTableLabel(table.label || '');
+    setTableOrderNumber(
+      table.orderNumber != null && table.orderNumber !== ''
+        ? String(table.orderNumber)
+        : '',
+    );
     setTableSeats(table.seats ?? 4);
     setShowTableForm(true);
   };
@@ -956,9 +964,11 @@ export default function App() {
     setSavingTable(true);
     setError('');
     try {
+      const orderRaw = String(tableOrderNumber).trim();
       const payload = {
         label: tableLabel.trim(),
         seats: Number(tableSeats) || 1,
+        orderNumber: orderRaw === '' ? null : Number(orderRaw),
       };
       if (editingTableId) {
         await adminApi.updateTable(editingTableId, payload);
@@ -2781,8 +2791,8 @@ export default function App() {
                 <div>
                   <h2 className="page-title">Tables</h2>
                   <p className="page-sub">
-                    Download a QR for each table (label needs a number, e.g. T5). Guests scan it to
-                    open order.cafegoodvibes.in with that table locked.
+                    Download a QR per table. Simple labels like T5 work automatically; named tables
+                    need an Order QR # (unique 1–99). Sticker shows the label; kitchen uses that #.
                   </p>
                 </div>
                 <div className="page-head-actions">
@@ -2803,7 +2813,10 @@ export default function App() {
                   <div className="panel-head">
                     <div>
                       <h3>{editingTableId ? 'Edit table' : 'New table'}</h3>
-                      <p>Label and seats only. Assign to a space from Spaces.</p>
+                      <p>
+                        Set Order QR # for kitchen (unique 1–99). Names like “Long Table 1” need
+                        their own number so they don’t clash with T1.
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -2820,10 +2833,22 @@ export default function App() {
                         <span>Label</span>
                         <input
                           className="input"
-                          placeholder="e.g. T1, Window Booth"
+                          placeholder="e.g. T1, Long Table 1"
                           value={tableLabel}
                           onChange={(e) => setTableLabel(e.target.value)}
                           required
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Order QR #</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="1"
+                          max="99"
+                          placeholder="e.g. 21"
+                          value={tableOrderNumber}
+                          onChange={(e) => setTableOrderNumber(e.target.value)}
                         />
                       </label>
                       <label className="field">
@@ -2900,6 +2925,11 @@ export default function App() {
                               <strong className="serif">{table.label}</strong>
                               <div className="table-row-meta">
                                 <span>{table.seats} seats</span>
+                                <span>
+                                  {orderTableNumber(table)
+                                    ? `QR #${orderTableNumber(table)}`
+                                    : 'No QR #'}
+                                </span>
                                 <span
                                   className={`badge ${table.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
                                 >
@@ -2918,8 +2948,8 @@ export default function App() {
                                 }
                                 title={
                                   orderTableNumber(table)
-                                    ? `Download QR → order table ${orderTableNumber(table)}`
-                                    : 'Label needs a number (e.g. T5) for order QR'
+                                    ? `Download QR → kitchen #${orderTableNumber(table)}`
+                                    : 'Set Order QR # (or use a simple label like T5)'
                                 }
                                 onClick={() => handleDownloadTableQr(table)}
                               >

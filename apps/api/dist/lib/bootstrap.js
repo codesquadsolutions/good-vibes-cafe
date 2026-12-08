@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_TABLES_BY_SPACE = exports.TIME_SLOTS = exports.DEFAULT_SPACES = void 0;
+exports.DEFAULT_TABLES_BY_SPACE = exports.DEFAULT_MENU = exports.TIME_SLOTS = exports.DEFAULT_SPACES = void 0;
 exports.ensureDefaultData = ensureDefaultData;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const prisma_1 = require("./prisma");
@@ -56,6 +56,180 @@ exports.TIME_SLOTS = [
     '19:00',
     '20:00',
     '21:00',
+];
+/** Seeded once from the printed cafe menu flyers (menu 1 + menu 2). */
+exports.DEFAULT_MENU = [
+    {
+        slug: 'thin-crust-pizzas',
+        name: 'Thin Crust Italian Pizzas',
+        note: '100% Vegetarian · Medium · Add on veg Rs 29 · Extra cheese Rs 49',
+        sortOrder: 1,
+        items: [
+            { name: 'Margherita Pizza', price: 149, note: 'Cheese, oregano, chilli flakes' },
+            { name: 'Cheese and Corn Pizza', price: 189, note: 'Cheese, bell pepper, corn' },
+            { name: 'Oriental Magic', price: 199, note: 'Cheese, bell pepper, jalapeño' },
+            { name: 'Exotic Veggie Pizza', price: 199, note: 'Cheese, bell pepper, zucchini, olives' },
+            { name: 'Classic Mushroom Pizza', price: 199, note: 'Cheese, mushroom, onion, garlic' },
+            { name: 'Veggie Paradise Pizza', price: 199, note: 'Cheese, bell pepper, olives, corn' },
+            { name: 'Hit Hot Pizza', price: 219, note: 'Cheese, onion, green chilli, bell pepper, garlic' },
+            { name: 'Hawaiian Pizza', price: 229, note: 'Cheese, pineapple, bell pepper, paneer, corn' },
+            { name: 'Cottage House Pizza', price: 229, note: 'Cheese, bell pepper, jalapeño, paneer, corn' },
+            { name: 'Calzone Pizza', price: 249, note: 'Cheese, zucchini, mushroom, bell pepper, oregano' },
+            {
+                name: 'Good Vibes House Special 12 Inch',
+                price: 249,
+                note: 'Cheese, onion, bell pepper, garlic, mushroom, jalapeño, corn',
+            },
+            { name: 'Add On Veg', price: 29 },
+            { name: 'Extra Cheese', price: 49 },
+        ],
+    },
+    {
+        slug: 'coffee',
+        name: 'Coffee',
+        sortOrder: 2,
+        items: [
+            { name: 'Hot Chocolate Drink', price: 99 },
+            { name: 'Latte', price: 99 },
+            { name: 'Cappuccino', price: 99 },
+            { name: 'Mochaccino', price: 149 },
+        ],
+    },
+    {
+        slug: 'tea',
+        name: 'Tea',
+        sortOrder: 3,
+        items: [
+            { name: 'Hot Green Tea Pot', price: 79 },
+            { name: 'Darjeeling Black Tea', price: 79 },
+            { name: 'Masala Chai', price: 69 },
+            { name: 'Iced Mint Tea', price: 89 },
+            { name: 'Iced Lime Tea', price: 89 },
+            { name: 'Hot Ginger Honey Lemon Tea', price: 129 },
+        ],
+    },
+    {
+        slug: 'momos',
+        name: 'Momos (Fried)',
+        sortOrder: 4,
+        items: [
+            { name: 'Mix Veg', price: 99 },
+            { name: 'Cheese & Corn', price: 99 },
+            { name: 'Paneer', price: 99 },
+            { name: 'Soup of the Day', price: 99 },
+            { name: 'Extra Dip', price: 19 },
+        ],
+    },
+    {
+        slug: 'my-start-off',
+        name: 'My Start Off',
+        sortOrder: 5,
+        items: [
+            { name: 'Veggie Slider', price: 59 },
+            { name: 'Smileys', price: 89 },
+            { name: 'French Fries', price: 109 },
+            { name: 'Garlic Bread', price: 109 },
+            { name: 'Chilli Garlic Cheese Toast', price: 129 },
+            { name: 'Masala Fries', price: 129 },
+            { name: 'Potato Wedges', price: 129 },
+            { name: 'Crispy Bites', price: 129 },
+            { name: 'Cheesy Shotz', price: 149 },
+            { name: 'Cheese Nachos', price: 179 },
+            { name: 'Cheese Garlic Bread', price: 189 },
+            { name: 'Tomato Bruschetta', price: 199 },
+            { name: 'Double Decker Nachos', price: 229 },
+        ],
+    },
+    {
+        slug: 'pasta',
+        name: 'Pasta',
+        sortOrder: 6,
+        items: [
+            {
+                name: 'Aglio Olio (Spaghetti)',
+                price: 199,
+                note: 'Tossed with olive oil, garlic & punch of chilli flakes',
+            },
+            { name: 'Pasta Arabiatta', price: 199, note: 'Made of red sauce & veggies' },
+            { name: 'Pasta Alferdo', price: 229, note: 'Made of white sauce, babycorn & mushroom' },
+            { name: 'Pasta Pink Sauce', price: 229, note: 'Fusion of white & red sauce & veggies' },
+            {
+                name: 'Pasta Lasagne',
+                price: 249,
+                note: 'Loads of layers of cheese & veggies baked to perfection',
+            },
+            {
+                name: 'Pasta Good Vibes Mafia',
+                price: 249,
+                note: 'Fusion of Indian & oriental flavours',
+            },
+            { name: 'Pasta Pesto', price: 249, note: 'Fusion of basil, nuts & olive oil' },
+        ],
+    },
+    {
+        slug: 'thirst-quenchers',
+        name: 'Thirst Quenchers',
+        sortOrder: 7,
+        items: [
+            { name: 'Lime Cooler', price: 69 },
+            { name: 'Fresh Lime Soda', price: 89 },
+            { name: 'Mint Lime Soda', price: 89 },
+            { name: 'Ginger Lime Soda', price: 99 },
+            { name: 'Cold Coffee', price: 129 },
+            { name: 'Seasonal Fresh Fruit Juice', price: 99 },
+            { name: 'Mint Mojito Moctail', price: 149 },
+            { name: 'Flavoured Ice Cream Shake', price: 149 },
+            { name: 'Blue Pearl Moctail', price: 159 },
+            { name: 'Oreo Shake', price: 159 },
+            { name: 'KitKat Shake', price: 169 },
+            { name: 'Nutella Shake', price: 169 },
+            { name: 'Brownie Shake', price: 169 },
+            { name: 'ABC Blend', price: 169 },
+            { name: 'Yogic Drink', price: 199 },
+            { name: 'Date and Nuts Smoothie', price: 189 },
+            { name: 'Peanut Butter Smoothie', price: 189 },
+        ],
+    },
+    {
+        slug: 'burgers',
+        name: 'Burgers',
+        sortOrder: 8,
+        items: [
+            { name: 'Veg Fusion Burger', price: 99 },
+            { name: 'Paneer Burger', price: 149 },
+            { name: 'Thandoori Burger', price: 159 },
+            { name: 'Loaded Burger with Cheese', price: 189 },
+        ],
+    },
+    {
+        slug: 'sandwich',
+        name: 'Sandwich',
+        sortOrder: 9,
+        items: [
+            { name: 'TOC (Tomato, Onion, Cucumber)', price: 109 },
+            { name: 'Chilli Cheese', price: 109 },
+            { name: 'Mix Veg Sandwich', price: 129 },
+            { name: 'Aloo Tikki Sandwich', price: 129 },
+            { name: 'Garlic and Mushroom', price: 139 },
+            { name: 'Spicy Paneer Sandwich', price: 169 },
+            { name: 'Cheesy Corn Mayo', price: 179 },
+            { name: 'Grilled Veg', price: 189 },
+            { name: 'Club Sandwich', price: 199 },
+        ],
+    },
+    {
+        slug: 'sweet-endings',
+        name: 'Sweet Endings',
+        note: 'Cheesecake, tres leches & other desserts on display · Special natural ice cream on display',
+        sortOrder: 10,
+        items: [
+            { name: 'Organic Cookies', price: 20 },
+            { name: 'Cohco Lava', price: 89 },
+            { name: 'Cheese Cake', price: null, note: 'On display' },
+            { name: 'Tres Leches & Other Desserts', price: null, note: 'On display' },
+            { name: 'Special Natural Ice Cream', price: null, note: 'On display' },
+        ],
+    },
 ];
 /** Default dining tables per space slug (only seeded when that space has zero tables). */
 exports.DEFAULT_TABLES_BY_SPACE = {
@@ -144,5 +318,30 @@ async function ensureDefaultData() {
             where: { description: { contains: 'JLB Road' } },
             data: { description: offerDescription },
         });
+    }
+    // Seed printed flyer menu once — never overwrite admin edits on restart.
+    const menuCategoryCount = await prisma_1.prisma.menuCategory.count();
+    if (menuCategoryCount === 0) {
+        for (const category of exports.DEFAULT_MENU) {
+            await prisma_1.prisma.menuCategory.create({
+                data: {
+                    slug: category.slug,
+                    name: category.name,
+                    note: category.note || null,
+                    sortOrder: category.sortOrder,
+                    active: true,
+                    items: {
+                        create: category.items.map((item, index) => ({
+                            name: item.name,
+                            price: item.price ?? null,
+                            note: item.note || null,
+                            sortOrder: index + 1,
+                            active: true,
+                        })),
+                    },
+                },
+            });
+        }
+        console.log(`Seeded ${exports.DEFAULT_MENU.length} menu categories from cafe flyers`);
     }
 }
