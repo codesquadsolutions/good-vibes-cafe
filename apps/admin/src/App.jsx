@@ -30,8 +30,22 @@ import {
 import { adminApi, getToken, setToken } from './lib/api';
 import KitchenPanel from './KitchenPanel';
 import OrdersPanel from './OrdersPanel';
+import UsersPanel from './UsersPanel';
 
 const PROFILE_STORAGE_PREFIX = 'gv_admin_profile_';
+
+const ALL_ADMIN_MENUS = [
+  'dashboard',
+  'kitchen',
+  'orders',
+  'bookings',
+  'spaces',
+  'tables',
+  'menu',
+  'offers',
+  'users',
+  'profile',
+];
 
 function profileStorageKey(adminId) {
   return `${PROFILE_STORAGE_PREFIX}${adminId || 'guest'}`;
@@ -52,11 +66,28 @@ function saveStoredProfile(adminId, profile) {
   localStorage.setItem(profileStorageKey(adminId), JSON.stringify(profile));
 }
 
+function canAccessMenu(admin, key) {
+  if (!admin) return false;
+  if (admin.role === 'OWNER') return true;
+  if (key === 'profile') return true;
+  if (!Array.isArray(admin.menuAccess) || admin.menuAccess.length === 0) {
+    return key !== 'users';
+  }
+  return admin.menuAccess.includes(key);
+}
+
+function firstAccessibleTab(admin) {
+  return ALL_ADMIN_MENUS.find((key) => canAccessMenu(admin, key)) || 'profile';
+}
+
 function mergeAdminProfile(admin) {
   if (!admin) return null;
-  const stored = loadStoredProfile(admin.id);
+  const id = admin.id || admin.sub;
+  const stored = loadStoredProfile(id);
   return {
     ...admin,
+    id,
+    menuAccess: Array.isArray(admin.menuAccess) ? admin.menuAccess : null,
     name: stored?.name?.trim() || admin.name,
     phone: stored?.phone || '',
     title: stored?.title || 'Cafe Manager',
@@ -648,11 +679,21 @@ export default function App() {
   const finishBoot = useCallback(() => setBooting(false), []);
 
   const goTab = useCallback((next) => {
-    setTab(next);
+    setTab((current) => {
+      if (admin && !canAccessMenu(admin, next)) return current;
+      return next;
+    });
     if (window.matchMedia('(max-width: 980px)').matches) {
       setRailOpen(false);
     }
-  }, []);
+  }, [admin]);
+
+  useEffect(() => {
+    if (!admin) return;
+    if (!canAccessMenu(admin, tab)) {
+      setTab(firstAccessibleTab(admin));
+    }
+  }, [admin, tab]);
 
   useEffect(() => {
     if (admin) setBooting(!prefersReducedMotion());
@@ -1410,137 +1451,168 @@ export default function App() {
             <span className="kbd">⌘K</span>
           </label>
 
-          <nav className="dock-nav-wrap">
+          <nav className="dock-nav-wrap" aria-label="Workspace">
             <div className="dock-section">
               <div className="dock-label">Main</div>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'dashboard' ? 'active' : ''}`}
-                style={{ '--i': 0 }}
-                data-dock
-                data-tip="Dashboard"
-                aria-label="Dashboard"
-                aria-current={tab === 'dashboard' ? 'page' : undefined}
-                onClick={() => goTab('dashboard')}
-              >
-                <LayoutDashboard size={18} />
-                <span className="dock-link-label">Dashboard</span>
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'kitchen' ? 'active' : ''}`}
-                style={{ '--i': 1 }}
-                data-dock
-                data-tip="Kitchen"
-                aria-label="Kitchen"
-                aria-current={tab === 'kitchen' ? 'page' : undefined}
-                onClick={() => goTab('kitchen')}
-              >
-                <ChefHat size={18} />
-                <span className="dock-link-label">Kitchen</span>
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'orders' ? 'active' : ''}`}
-                style={{ '--i': 2 }}
-                data-dock
-                data-tip="Orders"
-                aria-label="Orders"
-                aria-current={tab === 'orders' ? 'page' : undefined}
-                onClick={() => goTab('orders')}
-              >
-                <ShoppingBag size={18} />
-                <span className="dock-link-label">Orders</span>
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
-                style={{ '--i': 3 }}
-                data-dock
-                data-tip="Bookings"
-                aria-label="Bookings"
-                aria-current={tab === 'bookings' ? 'page' : undefined}
-                onClick={() => goTab('bookings')}
-              >
-                <ClipboardList size={18} />
-                <span className="dock-link-label">Bookings</span>
-                {(stats?.pendingCount ?? 0) > 0 && (
-                  <span className="dock-count">{stats.pendingCount}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
-                style={{ '--i': 4 }}
-                data-dock
-                data-tip="Spaces"
-                aria-label="Spaces"
-                aria-current={tab === 'spaces' ? 'page' : undefined}
-                onClick={() => goTab('spaces')}
-              >
-                <Building2 size={18} />
-                <span className="dock-link-label">Spaces</span>
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
-                style={{ '--i': 5 }}
-                data-dock
-                data-tip="Tables"
-                aria-label="Tables"
-                aria-current={tab === 'tables' ? 'page' : undefined}
-                onClick={() => goTab('tables')}
-              >
-                <Table2 size={18} />
-                <span className="dock-link-label">Tables</span>
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
-                style={{ '--i': 6 }}
-                data-dock
-                data-tip="Menu"
-                aria-label="Menu"
-                aria-current={tab === 'menu' ? 'page' : undefined}
-                onClick={() => goTab('menu')}
-              >
-                <Utensils size={18} />
-                <span className="dock-link-label">Menu</span>
-              </button>
+              {canAccessMenu(admin, 'dashboard') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'dashboard' ? 'active' : ''}`}
+                  style={{ '--i': 0 }}
+                  data-dock
+                  data-tip="Dashboard"
+                  aria-label="Dashboard"
+                  aria-current={tab === 'dashboard' ? 'page' : undefined}
+                  onClick={() => goTab('dashboard')}
+                >
+                  <LayoutDashboard size={18} />
+                  <span className="dock-link-label">Dashboard</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'kitchen') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'kitchen' ? 'active' : ''}`}
+                  style={{ '--i': 1 }}
+                  data-dock
+                  data-tip="Kitchen"
+                  aria-label="Kitchen"
+                  aria-current={tab === 'kitchen' ? 'page' : undefined}
+                  onClick={() => goTab('kitchen')}
+                >
+                  <ChefHat size={18} />
+                  <span className="dock-link-label">Kitchen</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'orders') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'orders' ? 'active' : ''}`}
+                  style={{ '--i': 2 }}
+                  data-dock
+                  data-tip="Orders"
+                  aria-label="Orders"
+                  aria-current={tab === 'orders' ? 'page' : undefined}
+                  onClick={() => goTab('orders')}
+                >
+                  <ShoppingBag size={18} />
+                  <span className="dock-link-label">Orders</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'bookings') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
+                  style={{ '--i': 3 }}
+                  data-dock
+                  data-tip="Bookings"
+                  aria-label="Bookings"
+                  aria-current={tab === 'bookings' ? 'page' : undefined}
+                  onClick={() => goTab('bookings')}
+                >
+                  <ClipboardList size={18} />
+                  <span className="dock-link-label">Bookings</span>
+                  {(stats?.pendingCount ?? 0) > 0 && (
+                    <span className="dock-count">{stats.pendingCount}</span>
+                  )}
+                </button>
+              )}
+              {canAccessMenu(admin, 'spaces') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
+                  style={{ '--i': 4 }}
+                  data-dock
+                  data-tip="Spaces"
+                  aria-label="Spaces"
+                  aria-current={tab === 'spaces' ? 'page' : undefined}
+                  onClick={() => goTab('spaces')}
+                >
+                  <Building2 size={18} />
+                  <span className="dock-link-label">Spaces</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'tables') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
+                  style={{ '--i': 5 }}
+                  data-dock
+                  data-tip="Tables"
+                  aria-label="Tables"
+                  aria-current={tab === 'tables' ? 'page' : undefined}
+                  onClick={() => goTab('tables')}
+                >
+                  <Table2 size={18} />
+                  <span className="dock-link-label">Tables</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'menu') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
+                  style={{ '--i': 6 }}
+                  data-dock
+                  data-tip="Menu"
+                  aria-label="Menu"
+                  aria-current={tab === 'menu' ? 'page' : undefined}
+                  onClick={() => goTab('menu')}
+                >
+                  <Utensils size={18} />
+                  <span className="dock-link-label">Menu</span>
+                </button>
+              )}
             </div>
 
             <div className="dock-section">
               <div className="dock-label">Growth</div>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                style={{ '--i': 7 }}
-                data-dock
-                data-tip="Offers"
-                aria-label="Offers & Ad ROI"
-                aria-current={tab === 'offers' ? 'page' : undefined}
-                onClick={() => goTab('offers')}
-              >
-                <Tag size={18} />
-                <span className="dock-link-label">Offers & Ad ROI</span>
-              </button>
-              <button
-                type="button"
-                className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
-                style={{ '--i': 8 }}
-                data-dock
-                data-tip="Profile"
-                aria-label="Profile"
-                aria-current={tab === 'profile' ? 'page' : undefined}
-                onClick={() => goTab('profile')}
-              >
-                <UserRound size={18} />
-                <span className="dock-link-label">Profile</span>
-              </button>
+              {canAccessMenu(admin, 'offers') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
+                  style={{ '--i': 7 }}
+                  data-dock
+                  data-tip="Offers"
+                  aria-label="Offers & Ad ROI"
+                  aria-current={tab === 'offers' ? 'page' : undefined}
+                  onClick={() => goTab('offers')}
+                >
+                  <Tag size={18} />
+                  <span className="dock-link-label">Offers & Ad ROI</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'users') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'users' ? 'active' : ''}`}
+                  style={{ '--i': 8 }}
+                  data-dock
+                  data-tip="Users"
+                  aria-label="User Management"
+                  aria-current={tab === 'users' ? 'page' : undefined}
+                  onClick={() => goTab('users')}
+                >
+                  <Users size={18} />
+                  <span className="dock-link-label">User Management</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'profile') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
+                  style={{ '--i': 9 }}
+                  data-dock
+                  data-tip="Profile"
+                  aria-label="Profile"
+                  aria-current={tab === 'profile' ? 'page' : undefined}
+                  onClick={() => goTab('profile')}
+                >
+                  <UserRound size={18} />
+                  <span className="dock-link-label">Profile</span>
+                </button>
+              )}
             </div>
           </nav>
-
-          <div className="dock-spacer" />
 
           <button type="button" className="dock-meta dock-meta-btn" onClick={() => goTab('profile')}>
             <ProfileAvatar admin={admin} size="sm" />
@@ -1571,12 +1643,16 @@ export default function App() {
         <main className="stage">
           {error && <div className="error-box">{error}</div>}
 
-          {tab === 'kitchen' && (
+          {tab === 'kitchen' && canAccessMenu(admin, 'kitchen') && (
             <KitchenPanel onError={(message) => setError(message)} />
           )}
 
-          {tab === 'orders' && (
+          {tab === 'orders' && canAccessMenu(admin, 'orders') && (
             <OrdersPanel onError={(message) => setError(message)} />
+          )}
+
+          {tab === 'users' && canAccessMenu(admin, 'users') && (
+            <UsersPanel currentAdmin={admin} onError={(message) => setError(message)} />
           )}
 
           {tab === 'dashboard' && (

@@ -1,11 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { canAccessMenu, type AdminMenuKey } from '../lib/adminAccess';
+import { prisma } from '../lib/prisma';
 
 export interface AdminTokenPayload {
   sub: string;
   email: string;
   name: string;
   role: string;
+  menuAccess?: AdminMenuKey[];
 }
 
 export interface AuthedRequest extends Request {
@@ -30,5 +33,32 @@ export function adminAuthMiddleware(req: AuthedRequest, res: Response, next: Nex
     return next();
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+}
+
+/** Restrict a route to OWNER or users with the users menu permission. */
+export async function requireUserManager(req: AuthedRequest, res: Response, next: NextFunction) {
+  const admin = req.admin;
+  if (!admin) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  try {
+    const row = await prisma.adminUser.findUnique({ where: { id: admin.sub } });
+    if (!row) {
+      return res.status(401).json({ error: 'Admin account no longer exists' });
+    }
+    if (!canAccessMenu(row.role, row.menuAccess, 'users')) {
+      return res.status(403).json({ error: 'User management access required' });
+    }
+    req.admin = {
+      ...admin,
+      role: row.role,
+      name: row.name,
+      email: row.email,
+      menuAccess: undefined,
+    };
+    return next();
+  } catch (err) {
+    return next(err);
   }
 }

@@ -3,7 +3,19 @@ import bcrypt from 'bcryptjs';
 import { BookingStatus, BookingType, FoodOrderStatus, Prisma, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { adminAuthMiddleware, AuthedRequest, signAdminToken } from '../middleware/auth';
+import {
+  adminAuthMiddleware,
+  AuthedRequest,
+  requireUserManager,
+  signAdminToken,
+} from '../middleware/auth';
+import {
+  ADMIN_MENU_KEYS,
+  ADMIN_MENU_LABELS,
+  parseMenuAccess,
+  resolveMenuAccess,
+  serializeAdminUser,
+} from '../lib/adminAccess';
 import {
   ACTIVE_KITCHEN_STATUSES,
   ACTIVE_SESSION_STATUSES,
@@ -22,6 +34,29 @@ const router = Router();
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
+});
+
+const adminRoleSchema = z.enum(['OWNER', 'MANAGER', 'STAFF']);
+
+const menuAccessSchema = z
+  .array(z.enum(ADMIN_MENU_KEYS as unknown as [string, ...string[]]))
+  .min(1)
+  .max(ADMIN_MENU_KEYS.length);
+
+const createAdminUserSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(160),
+  password: z.string().min(6).max(100),
+  role: adminRoleSchema.optional().default('MANAGER'),
+  menuAccess: menuAccessSchema.optional(),
+});
+
+const updateAdminUserSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  email: z.string().trim().email().max(160).optional(),
+  password: z.string().min(6).max(100).optional(),
+  role: adminRoleSchema.optional(),
+  menuAccess: menuAccessSchema.nullable().optional(),
 });
 
 const updateBookingSchema = z.object({
@@ -204,16 +239,19 @@ router.post('/login', async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
+    const menuAccess = resolveMenuAccess(admin.role, admin.menuAccess);
     const token = signAdminToken({
       sub: admin.id,
       email: admin.email,
       name: admin.name,
       role: admin.role,
+      menuAccess,
     });
 
     res.json({
       token,
-      admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
+      admin: serializeAdminUser(admin),
+      menuOptions: ADMIN_MENU_KEYS.map((key) => ({ key, label: ADMIN_MENU_LABELS[key] })),
     });
   } catch (err) {
     next(err);
@@ -222,8 +260,152 @@ router.post('/login', async (req, res, next) => {
 
 router.use(adminAuthMiddleware);
 
-router.get('/me', (req: AuthedRequest, res) => {
-  res.json({ admin: req.admin });
+router.get('/me', async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = await prisma.adminUser.findUnique({ where: { id: req.admin!.sub } });
+    if (!admin) {
+      return res.status(401).json({ error: 'Admin account no longer exists' });
+    }
+    res.json({
+      admin: serializeAdminUser(admin),
+      menuOptions: ADMIN_MENU_KEYS.map((key) => ({ key, label: ADMIN_MENU_LABELS[key] })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/users', requireUserManager, async (_req, res, next) => {
+  try {
+    const users = await prisma.adminUser.findMany({
+      orderBy: [{ role: 'asc' }, { name: 'asc' }],
+    });
+    res.json({
+      users: users.map(serializeAdminUser),
+      menuOptions: ADMIN_MENU_KEYS.map((key) => ({ key, label: ADMIN_MENU_LABELS[key] })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/users', requireUserManager, async (req: AuthedRequest, res, next) => {
+  try {
+    const data = createAdminUserSchema.parse(req.body);
+    if (data.role === 'OWNER' && req.admin?.role !== 'OWNER') {
+      return res.status(403).json({ error: 'Only an owner can create another owner' });
+    }
+
+    const email = data.email.toLowerCase().trim();
+    const existing = await prisma.adminUser.findUnique({ where: { email } });
+    if (existing) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
+
+    const menuAccess =
+      data.role === 'OWNER'
+        ? null
+        : parseMenuAccess(data.menuAccess) ||
+          resolveMenuAccess('MANAGER', null).filter((key) => key !== 'users');
+
+    const passwordHash = await bcrypt.hash(data.password, 10);
+    const user = await prisma.adminUser.create({
+      data: {
+        name: data.name,
+        email,
+        passwordHash,
+        role: data.role,
+        menuAccess: menuAccess ?? Prisma.JsonNull,
+      },
+    });
+
+    res.status(201).json({ user: serializeAdminUser(user) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/users/:id', requireUserManager, async (req: AuthedRequest, res, next) => {
+  try {
+    const userId = String(req.params.id);
+    const data = updateAdminUserSchema.parse(req.body);
+    const target = await prisma.adminUser.findUnique({ where: { id: userId } });
+    if (!target) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (target.role === 'OWNER' && req.admin?.role !== 'OWNER' && req.admin?.sub !== target.id) {
+      return res.status(403).json({ error: 'Only an owner can edit owner accounts' });
+    }
+    if (data.role === 'OWNER' && req.admin?.role !== 'OWNER') {
+      return res.status(403).json({ error: 'Only an owner can assign the owner role' });
+    }
+
+    const nextRole = data.role ?? target.role;
+    let nextMenuAccess: Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined;
+
+    if (nextRole === 'OWNER') {
+      nextMenuAccess = Prisma.JsonNull;
+    } else if (data.menuAccess !== undefined) {
+      const parsed = parseMenuAccess(data.menuAccess);
+      if (!parsed || parsed.length === 0) {
+        return res.status(400).json({ error: 'Select at least one menu permission' });
+      }
+      nextMenuAccess = parsed;
+    }
+
+    if (data.email) {
+      const email = data.email.toLowerCase().trim();
+      if (email !== target.email) {
+        const clash = await prisma.adminUser.findUnique({ where: { email } });
+        if (clash) {
+          return res.status(409).json({ error: 'An account with this email already exists' });
+        }
+      }
+    }
+
+    const user = await prisma.adminUser.update({
+      where: { id: target.id },
+      data: {
+        ...(data.name ? { name: data.name } : {}),
+        ...(data.email ? { email: data.email.toLowerCase().trim() } : {}),
+        ...(data.role ? { role: data.role } : {}),
+        ...(data.password ? { passwordHash: await bcrypt.hash(data.password, 10) } : {}),
+        ...(nextMenuAccess !== undefined ? { menuAccess: nextMenuAccess } : {}),
+      },
+    });
+
+    res.json({ user: serializeAdminUser(user) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/users/:id', requireUserManager, async (req: AuthedRequest, res, next) => {
+  try {
+    const userId = String(req.params.id);
+    const target = await prisma.adminUser.findUnique({ where: { id: userId } });
+    if (!target) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    if (req.admin?.sub === target.id) {
+      return res.status(400).json({ error: 'You cannot delete your own account' });
+    }
+    if (target.role === 'OWNER') {
+      const ownerCount = await prisma.adminUser.count({ where: { role: 'OWNER' } });
+      if (ownerCount <= 1) {
+        return res.status(400).json({ error: 'At least one owner account is required' });
+      }
+      if (req.admin?.role !== 'OWNER') {
+        return res.status(403).json({ error: 'Only an owner can delete owner accounts' });
+      }
+    }
+
+    await prisma.adminUser.delete({ where: { id: target.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
 });
 
 function cafeDateParts(date = new Date()) {

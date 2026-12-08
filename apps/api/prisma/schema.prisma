@@ -29,6 +29,8 @@ model AdminUser {
   email        String   @unique
   passwordHash String   @map("password_hash")
   role         String   @default("MANAGER")
+  /// Sidebar tabs this user may open. Null = full access for OWNER; all except users for others.
+  menuAccess   Json?    @map("menu_access")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 

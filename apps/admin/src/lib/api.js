@@ -37,6 +37,18 @@ export const adminApi = {
       body: JSON.stringify({ email, password }),
     }),
   me: () => request('/api/admin/me'),
+  users: () => request('/api/admin/users'),
+  createUser: (data) =>
+    request('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateUser: (id, data) =>
+    request(`/api/admin/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteUser: (id) => request(`/api/admin/users/${id}`, { method: 'DELETE' }),
   stats: () => request('/api/admin/stats'),
   bookings: (params = {}) => {
     const q = new URLSearchParams();
