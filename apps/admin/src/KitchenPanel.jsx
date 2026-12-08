@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, BellOff, ChefHat, Printer, Volume2 } from 'lucide-react';
+import { Bell, BellOff, ChefHat, MoreVertical, Volume2 } from 'lucide-react';
 import { adminApi } from './lib/api';
-import { printKitchenTicket } from './lib/printReceipt';
 
 const STATUS_FLOW = {
-  sent: { next: 'preparing', label: 'Start preparing' },
-  preparing: { next: 'ready', label: 'Mark ready' },
-  ready: { next: 'served', label: 'Mark served' },
+  sent: { next: 'preparing', label: 'Start preparing', short: 'Start' },
+  preparing: { next: 'ready', label: 'Mark ready', short: 'Ready' },
+  ready: { next: 'served', label: 'Mark served', short: 'Serve' },
 };
+
+const COLUMNS = [
+  { key: 'sent', title: 'New' },
+  { key: 'preparing', title: 'Preparing' },
+  { key: 'ready', title: 'Ready' },
+];
 
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -15,13 +20,16 @@ function money(n) {
 
 function modeLabel(order) {
   if (order.mode === 'dine') {
-    const round = order.round ? ` · Round ${order.round}` : '';
-    const code = order.session?.code ? ` · ${order.session.code}` : '';
-    return `Table ${order.tableNumber || '?'}${round}${code}`;
+    const round = order.round ? ` · R${order.round}` : '';
+    return `Table ${order.tableNumber || '?'}${round}`;
   }
   if (order.mode === 'pickup') return 'Pickup';
   if (order.mode === 'delivery') return 'Delivery';
   return order.mode;
+}
+
+function sessionCode(order) {
+  return order.session?.code || '';
 }
 
 function ageLabel(iso) {
@@ -31,29 +39,140 @@ function ageLabel(iso) {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h`;
 }
 
-function playChime() {
+const ORDER_RINGTONE_SRC = `${import.meta.env.BASE_URL}music/order-ringtone.mp3`;
+let ringtoneAudio = null;
+
+function playBellRing() {
   try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const now = ctx.currentTime;
-    [523.25, 659.25, 783.99].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + 0.02 + i * 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35 + i * 0.08);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * 0.08);
-      osc.stop(now + 0.4 + i * 0.08);
-    });
-    setTimeout(() => ctx.close().catch(() => {}), 1200);
+    if (!ringtoneAudio) {
+      ringtoneAudio = new Audio(ORDER_RINGTONE_SRC);
+      ringtoneAudio.preload = 'auto';
+    }
+    ringtoneAudio.pause();
+    ringtoneAudio.currentTime = 0;
+    const playPromise = ringtoneAudio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        /* autoplay may be blocked until a user gesture */
+      });
+    }
   } catch {
     /* ignore */
   }
+}
+
+function vibrateDevice() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([80, 40, 80, 40, 160]);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function TicketCard({ order, onBump, busyId, menuOpen, onToggleMenu, onCloseMenu }) {
+  const action = STATUS_FLOW[order.status];
+  const code = sessionCode(order);
+  const busy = busyId === order.id;
+  const age = ageLabel(order.createdAt);
+  const ageHot = age.endsWith('h') || (age.endsWith('m') && Number.parseInt(age, 10) >= 15);
+  const canCancel = order.status === 'sent' || order.status === 'preparing';
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onPointer = (e) => {
+      if (!menuRef.current?.contains(e.target)) onCloseMenu();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') onCloseMenu();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen, onCloseMenu]);
+
+  return (
+    <article className={`ticket status-${order.status}`}>
+      <div className="ticket-head">
+        <div className="ticket-head-main">
+          <div className="ticket-mode">{modeLabel(order)}</div>
+          <div className="ticket-meta">
+            <span className="ticket-num">#{order.number}</span>
+            {code ? <span className="ticket-code">{code}</span> : null}
+            <span className="ticket-guest">{order.customerName}</span>
+          </div>
+        </div>
+        <div className="ticket-head-aside">
+          <span className={`age ${ageHot ? 'age-hot' : ''}`}>{age}</span>
+          {canCancel ? (
+            <div className="ticket-menu" ref={menuRef}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon ticket-menu-btn"
+                aria-label="Ticket options"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                disabled={busy}
+                onClick={onToggleMenu}
+              >
+                <MoreVertical size={16} />
+              </button>
+              {menuOpen ? (
+                <div className="ticket-menu-pop" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ticket-menu-item danger"
+                    disabled={busy}
+                    onClick={() => {
+                      onCloseMenu();
+                      onBump(order, 'cancelled');
+                    }}
+                  >
+                    Cancel order
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <ul className="ticket-items">
+        {order.items.map((item) => (
+          <li key={item.id}>
+            <b>{item.quantity}×</b>
+            <span>
+              {item.name}
+              {item.description ? <em>{item.description}</em> : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <div className="ticket-foot">
+        <div className="ticket-foot-meta">
+          <span className="ticket-total">{money(order.total)}</span>
+        </div>
+        {action ? (
+          <button
+            type="button"
+            className="btn btn-dark ticket-primary"
+            disabled={busy}
+            onClick={() => onBump(order, action.next)}
+          >
+            <span className="label-full">{busy ? 'Updating…' : action.label}</span>
+            <span className="label-short">{busy ? '…' : action.short}</span>
+          </button>
+        ) : null}
+      </div>
+    </article>
+  );
 }
 
 export default function KitchenPanel({ onError }) {
@@ -62,17 +181,38 @@ export default function KitchenPanel({ onError }) {
   const [loading, setLoading] = useState(true);
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem('gv_kitchen_sound') !== '0');
   const [now, setNow] = useState(Date.now());
+  const [activeCol, setActiveCol] = useState('sent');
+  const [busyId, setBusyId] = useState('');
+  const [openMenuId, setOpenMenuId] = useState('');
+  const [alerting, setAlerting] = useState(false);
+  const [alertCount, setAlertCount] = useState(0);
   const knownIds = useRef(new Set());
   const primed = useRef(false);
+  const alertTimer = useRef(null);
+
+  const triggerNewOrderAlert = (count = 1) => {
+    if (soundOn) {
+      playBellRing();
+      vibrateDevice();
+    }
+    setAlertCount(count);
+    setAlerting(true);
+    setActiveCol('sent');
+    if (alertTimer.current) window.clearTimeout(alertTimer.current);
+    alertTimer.current = window.setTimeout(() => {
+      setAlerting(false);
+      setAlertCount(0);
+    }, 2800);
+  };
 
   const load = async ({ silent } = {}) => {
     try {
       if (!silent) setLoading(true);
       const data = await adminApi.kitchenOrders();
       const next = data.orders || [];
-      if (primed.current && soundOn) {
+      if (primed.current) {
         const fresh = next.filter((o) => o.status === 'sent' && !knownIds.current.has(o.id));
-        if (fresh.length) playChime();
+        if (fresh.length) triggerNewOrderAlert(fresh.length);
       }
       knownIds.current = new Set(next.map((o) => o.id));
       primed.current = true;
@@ -92,6 +232,7 @@ export default function KitchenPanel({ onError }) {
     return () => {
       clearInterval(poll);
       clearInterval(clock);
+      if (alertTimer.current) window.clearTimeout(alertTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soundOn]);
@@ -107,10 +248,18 @@ export default function KitchenPanel({ onError }) {
 
   const bump = async (order, status) => {
     try {
+      setBusyId(order.id);
       await adminApi.updateFoodOrder(order.id, { status });
       await load({ silent: true });
+      if (status === 'preparing') setActiveCol('preparing');
+      else if (status === 'ready') setActiveCol('ready');
+      else if (status === 'served' || status === 'cancelled') {
+        /* stay / auto-advance via effect */
+      }
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not update order');
+    } finally {
+      setBusyId('');
     }
   };
 
@@ -118,35 +267,67 @@ export default function KitchenPanel({ onError }) {
     const next = !soundOn;
     setSoundOn(next);
     localStorage.setItem('gv_kitchen_sound', next ? '1' : '0');
-    if (next) playChime();
+    if (next) triggerNewOrderAlert(1);
   };
 
   return (
-    <section className="page-section kitchen-page">
-      <div className="stage-top">
+    <section className={`page-section kitchen-page ${alerting ? 'kitchen-alerting' : ''}`}>
+      {alerting ? (
+        <div className="kitchen-alert-banner" role="status" aria-live="assertive">
+          <span className="kitchen-alert-bell" aria-hidden="true">
+            <Bell size={18} />
+          </span>
+          <strong>
+            {alertCount > 1 ? `${alertCount} new tickets` : 'New ticket'}
+          </strong>
+          <span>Check the New column</span>
+        </div>
+      ) : null}
+
+      <div className="stage-top kitchen-top">
         <div className="greeting">
           <h1 className="page-title">
-            <ChefHat size={22} style={{ marginRight: 8, verticalAlign: '-4px' }} />
+            <ChefHat size={20} className="kitchen-title-icon" aria-hidden="true" />
             Kitchen
           </h1>
-          <p>Live tickets from QR / table orders. New tickets ding when sound is on.</p>
+          <p>Live tickets · bell + vibrate on new orders</p>
         </div>
-        <div className="stage-actions">
-          <button type="button" className="btn btn-ghost" onClick={toggleSound}>
+        <div className="stage-actions kitchen-sound-actions">
+          <button
+            type="button"
+            className={`btn btn-ghost kitchen-sound-btn ${soundOn ? 'on' : ''} ${alerting ? 'ringing' : ''}`}
+            onClick={toggleSound}
+            aria-label={soundOn ? 'Sound on' : 'Sound off'}
+          >
             {soundOn ? <Bell size={16} /> : <BellOff size={16} />}
-            {soundOn ? 'Sound on' : 'Sound off'}
+            <span className="sound-label">{soundOn ? 'Sound on' : 'Sound off'}</span>
           </button>
-          <button type="button" className="btn btn-ghost" onClick={() => playChime()} title="Test chime">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon kitchen-test-btn"
+            onClick={() => triggerNewOrderAlert(1)}
+            title="Test alert"
+            aria-label="Test alert"
+          >
             <Volume2 size={16} />
-            Test
           </button>
         </div>
       </div>
 
-      <div className="kitchen-kpis">
-        <div className="kpi-chip sent"><strong>{counts.sent}</strong><span>New</span></div>
-        <div className="kpi-chip preparing"><strong>{counts.preparing}</strong><span>Preparing</span></div>
-        <div className="kpi-chip ready"><strong>{counts.ready}</strong><span>Ready</span></div>
+      <div className="kitchen-kpis" role="tablist" aria-label="Kitchen status">
+        {COLUMNS.map((col) => (
+          <button
+            key={col.key}
+            type="button"
+            role="tab"
+            aria-selected={activeCol === col.key}
+            className={`kpi-chip ${col.key} ${activeCol === col.key ? 'active' : ''}`}
+            onClick={() => setActiveCol(col.key)}
+          >
+            <strong>{counts[col.key] || 0}</strong>
+            <span>{col.title}</span>
+          </button>
+        ))}
       </div>
 
       {loading && !orders.length ? (
@@ -155,55 +336,35 @@ export default function KitchenPanel({ onError }) {
         <div className="empty-state">No active tickets. New guest orders will land here.</div>
       ) : (
         <div className="kitchen-board">
-          {['sent', 'preparing', 'ready'].map((col) => (
-            <div key={col} className={`kitchen-col status-${col}`}>
+          {COLUMNS.map((col) => (
+            <div
+              key={col.key}
+              className={`kitchen-col status-${col.key} ${activeCol === col.key ? 'is-active' : ''}`}
+              role="tabpanel"
+              aria-label={col.title}
+            >
               <header>
-                <h2>{col === 'sent' ? 'New' : col === 'preparing' ? 'Preparing' : 'Ready'}</h2>
-                <span>{columns[col].length}</span>
+                <h2>{col.title}</h2>
+                <span>{columns[col.key].length}</span>
               </header>
               <div className="kitchen-col-body">
-                {columns[col].map((order) => {
-                  const action = STATUS_FLOW[order.status];
-                  return (
-                    <article key={order.id} className="ticket">
-                      <div className="ticket-top">
-                        <strong>#{order.number}</strong>
-                        <span className="age">{ageLabel(order.createdAt)}</span>
-                      </div>
-                      <div className="ticket-mode">{modeLabel(order)}</div>
-                      <div className="ticket-guest">{order.customerName}</div>
-                      <ul className="ticket-items">
-                        {order.items.map((item) => (
-                          <li key={item.id}>
-                            <b>{item.quantity}×</b>
-                            <span>
-                              {item.name}
-                              {item.description ? <em>{item.description}</em> : null}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      <div className="ticket-foot">
-                        <span>{money(order.total)}</span>
-                        <div className="ticket-actions">
-                          <button type="button" className="btn btn-ghost btn-icon" onClick={() => printKitchenTicket(order)} title="Print ticket">
-                            <Printer size={15} />
-                          </button>
-                          {action ? (
-                            <button type="button" className="btn btn-dark" onClick={() => bump(order, action.next)}>
-                              {action.label}
-                            </button>
-                          ) : null}
-                          {order.status === 'sent' ? (
-                            <button type="button" className="btn btn-danger" onClick={() => bump(order, 'cancelled')}>
-                              Cancel
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+                {columns[col.key].length ? (
+                  columns[col.key].map((order) => (
+                    <TicketCard
+                      key={order.id}
+                      order={order}
+                      onBump={bump}
+                      busyId={busyId}
+                      menuOpen={openMenuId === order.id}
+                      onToggleMenu={() =>
+                        setOpenMenuId((current) => (current === order.id ? '' : order.id))
+                      }
+                      onCloseMenu={() => setOpenMenuId('')}
+                    />
+                  ))
+                ) : (
+                  <div className="kitchen-col-empty">No {col.title.toLowerCase()} tickets</div>
+                )}
               </div>
             </div>
           ))}

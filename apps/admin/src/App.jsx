@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
   Ban,
   Building2,
   Camera,
-  CheckCircle2,
   ChefHat,
   ChevronLeft,
   ClipboardList,
   Clock3,
+  Eye,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -28,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
+import EightySixPanel from './EightySixPanel';
 import KitchenPanel from './KitchenPanel';
 import OrdersPanel from './OrdersPanel';
 import UsersPanel from './UsersPanel';
@@ -38,6 +40,7 @@ const ALL_ADMIN_MENUS = [
   'dashboard',
   'kitchen',
   'orders',
+  'eightysix',
   'bookings',
   'spaces',
   'tables',
@@ -572,6 +575,7 @@ export default function App() {
   const [hintIndex, setHintIndex] = useState(0);
   const [showSpaceForm, setShowSpaceForm] = useState(false);
   const [showBookingForm, setShowBookingForm] = useState(false);
+  const [bookingDetailId, setBookingDetailId] = useState(null);
   const [bookingForm, setBookingForm] = useState(EMPTY_BOOKING_FORM);
   const [savingBooking, setSavingBooking] = useState(false);
   const [showTableForm, setShowTableForm] = useState(false);
@@ -743,6 +747,24 @@ export default function App() {
       loadAll();
     }
   }, [admin, loadAll]);
+
+  useEffect(() => {
+    if (!bookingDetailId) return undefined;
+    if (!bookings.some((b) => b.id === bookingDetailId)) {
+      setBookingDetailId(null);
+      return undefined;
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') setBookingDetailId(null);
+    };
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [bookingDetailId, bookings]);
 
   const updateBooking = async (id, patch) => {
     try {
@@ -1499,11 +1521,26 @@ export default function App() {
                   <span className="dock-link-label">Orders</span>
                 </button>
               )}
+              {canAccessMenu(admin, 'eightysix') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'eightysix' ? 'active' : ''}`}
+                  style={{ '--i': 3 }}
+                  data-dock
+                  data-tip="86 Board"
+                  aria-label="86 Board"
+                  aria-current={tab === 'eightysix' ? 'page' : undefined}
+                  onClick={() => goTab('eightysix')}
+                >
+                  <Ban size={18} />
+                  <span className="dock-link-label">86 Board</span>
+                </button>
+              )}
               {canAccessMenu(admin, 'bookings') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
-                  style={{ '--i': 3 }}
+                  style={{ '--i': 4 }}
                   data-dock
                   data-tip="Bookings"
                   aria-label="Bookings"
@@ -1521,7 +1558,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
-                  style={{ '--i': 4 }}
+                  style={{ '--i': 5 }}
                   data-dock
                   data-tip="Spaces"
                   aria-label="Spaces"
@@ -1536,7 +1573,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
-                  style={{ '--i': 5 }}
+                  style={{ '--i': 6 }}
                   data-dock
                   data-tip="Tables"
                   aria-label="Tables"
@@ -1551,7 +1588,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
-                  style={{ '--i': 6 }}
+                  style={{ '--i': 7 }}
                   data-dock
                   data-tip="Menu"
                   aria-label="Menu"
@@ -1570,7 +1607,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                  style={{ '--i': 7 }}
+                  style={{ '--i': 8 }}
                   data-dock
                   data-tip="Offers"
                   aria-label="Offers & Ad ROI"
@@ -1585,7 +1622,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'users' ? 'active' : ''}`}
-                  style={{ '--i': 8 }}
+                  style={{ '--i': 9 }}
                   data-dock
                   data-tip="Users"
                   aria-label="User Management"
@@ -1600,7 +1637,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
-                  style={{ '--i': 9 }}
+                  style={{ '--i': 10 }}
                   data-dock
                   data-tip="Profile"
                   aria-label="Profile"
@@ -1649,6 +1686,10 @@ export default function App() {
 
           {tab === 'orders' && canAccessMenu(admin, 'orders') && (
             <OrdersPanel onError={(message) => setError(message)} />
+          )}
+
+          {tab === 'eightysix' && canAccessMenu(admin, 'eightysix') && (
+            <EightySixPanel onError={(message) => setError(message)} />
           )}
 
           {tab === 'users' && canAccessMenu(admin, 'users') && (
@@ -1911,14 +1952,17 @@ export default function App() {
           )}
 
           {tab === 'bookings' && (
-            <section className="page-section">
+            <section className="page-section bookings-page">
               <div className="page-head bookings-head">
-                <h2 className="page-title">Bookings</h2>
+                <h2 className="page-title">
+                  <ClipboardList size={18} className="bookings-title-icon" aria-hidden="true" />
+                  Bookings
+                </h2>
                 <div className="page-head-actions">
                   <button
                     type="button"
                     className={`btn btn-outline bookings-pending-btn${statusFilter === 'PENDING' ? ' is-active' : ''}`}
-                    onClick={() => setStatusFilter('PENDING')}
+                    onClick={() => setStatusFilter((prev) => (prev === 'PENDING' ? 'ALL' : 'PENDING'))}
                   >
                     <Clock3 size={15} />
                     <span className="bookings-pending-label">Pending</span>
@@ -2159,159 +2203,244 @@ export default function App() {
               </div>
 
               {bookings.length === 0 ? (
-                <p style={{ color: 'var(--muted)', textAlign: 'center', padding: '2rem 0' }}>
+                <p style={{ color: 'var(--muted)', textAlign: 'center', padding: '1.25rem 0' }}>
                   No bookings match the current filters.
                 </p>
               ) : (
-                <div className="booking-list">
-                  {bookings.map((b) => (
-                    <article className="booking-item" key={b.id}>
-                      <div className="booking-top">
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                          }}
-                        >
-                          <strong className="serif" style={{ fontSize: '1.15rem' }}>
-                            {b.code}
-                          </strong>
-                          <span className="badge badge-type">{b.type}</span>
-                          <span className={`badge badge-${b.status}`}>{b.status}</span>
-                          {b.utmSource && (
-                            <span
-                              className="badge"
-                              style={{ background: 'rgba(92,31,40,0.08)', color: 'var(--ink)' }}
+                <div className="booking-list orders-card-list">
+                  {bookings.map((b) => {
+                    const spaceName = spaces.find((sp) => sp.id === b.spaceId)?.name;
+                    return (
+                    <article className="order-card booking-card" key={b.id}>
+                      <div className="order-card-top">
+                        <div className="order-card-main">
+                          <strong>{b.customerName || 'Guest'}</strong>
+                          <span className="order-card-sub">
+                            {b.code} · {b.date} · {b.timeSlot}
+                          </span>
+                        </div>
+                        <span className={`badge badge-${b.status}`}>{b.status}</span>
+                      </div>
+
+                      <div className="order-card-meta">
+                        <span className="badge badge-type">{b.type}</span>
+                        <span>{b.guestCount} guests</span>
+                        {b.table?.label ? <span>{b.table.label}</span> : null}
+                        {spaceName ? <span>{spaceName}</span> : null}
+                        <a href={`tel:${b.customerPhone}`}>{b.customerPhone}</a>
+                      </div>
+
+                      <div className="order-card-foot">
+                        <div className="order-card-total">
+                          <button
+                            type="button"
+                            className="btn btn-outline order-view-btn"
+                            onClick={() => setBookingDetailId(b.id)}
+                          >
+                            <Eye size={15} />
+                            View
+                          </button>
+                        </div>
+                        <div className="order-card-actions booking-card-actions">
+                          {b.status === 'PENDING' ? (
+                            <button
+                              type="button"
+                              className="btn btn-bamboo"
+                              onClick={() => updateBooking(b.id, { status: 'CONFIRMED' })}
                             >
-                              via {b.utmSource}
-                            </span>
-                          )}
+                              Confirm
+                            </button>
+                          ) : null}
+                          {b.status === 'CONFIRMED' ? (
+                            <button
+                              type="button"
+                              className="btn btn-dark"
+                              onClick={() => updateBooking(b.id, { status: 'SEATED' })}
+                            >
+                              Seated
+                            </button>
+                          ) : null}
+                          {b.status === 'SEATED' ? (
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              onClick={() => updateBooking(b.id, { status: 'COMPLETED' })}
+                            >
+                              Complete
+                            </button>
+                          ) : null}
                         </div>
-                        <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
-                          {b.date} · {b.timeSlot} · {b.guestCount} guests
-                          {b.table?.label ? ` · ${b.table.label}` : ''}
-                        </div>
-                      </div>
-
-                      <div className="booking-meta">
-                        <span>
-                          <strong>Guest:</strong> {b.customerName}
-                        </span>
-                        <span>
-                          <strong>Phone:</strong>{' '}
-                          <a href={`tel:${b.customerPhone}`}>{b.customerPhone}</a>
-                        </span>
-                        <span>
-                          <strong>Space:</strong>{' '}
-                          <select
-                            className="select select-sm"
-                            value={b.spaceId || ''}
-                            onChange={(e) =>
-                              updateBooking(b.id, {
-                                spaceId: e.target.value || null,
-                                tableId: null,
-                              })
-                            }
-                          >
-                            <option value="">Unassigned</option>
-                            {spaces.map((sp) => (
-                              <option key={sp.id} value={sp.id}>
-                                {sp.name}
-                              </option>
-                            ))}
-                          </select>
-                        </span>
-                        <span>
-                          <strong>Table:</strong>{' '}
-                          <select
-                            className="select select-sm"
-                            value={b.tableId || ''}
-                            disabled={!b.spaceId}
-                            onChange={(e) =>
-                              updateBooking(b.id, { tableId: e.target.value || null })
-                            }
-                          >
-                            <option value="">
-                              {b.type === 'TABLE' ? 'Unassigned table' : 'Whole space / N/A'}
-                            </option>
-                            {tablesForSpace(b.spaceId).map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.label} ({t.seats} seats)
-                                {t.active === false ? ' · inactive' : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </span>
-                      </div>
-
-                      {(b.occasionNotes || (Array.isArray(b.addons) && b.addons.length > 0)) && (
-                        <div style={{ fontSize: '0.86rem', color: '#4c4237' }}>
-                          {b.occasionNotes && (
-                            <div>
-                              <strong>Notes:</strong> {b.occasionNotes}
-                            </div>
-                          )}
-                          {Array.isArray(b.addons) && b.addons.length > 0 && (
-                            <div style={{ marginTop: '0.25rem' }}>
-                              <strong>Add-ons:</strong> {b.addons.join(', ')}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="booking-actions">
-                        {b.status === 'PENDING' && (
-                          <button
-                            type="button"
-                            className="btn btn-bamboo"
-                            onClick={() => updateBooking(b.id, { status: 'CONFIRMED' })}
-                          >
-                            <CheckCircle2 size={14} /> Confirm
-                          </button>
-                        )}
-                        {b.status === 'CONFIRMED' && (
-                          <button
-                            type="button"
-                            className="btn btn-dark"
-                            onClick={() => updateBooking(b.id, { status: 'SEATED' })}
-                          >
-                            Mark Seated
-                          </button>
-                        )}
-                        {(b.status === 'CONFIRMED' || b.status === 'SEATED') && (
-                          <button
-                            type="button"
-                            className="btn btn-outline"
-                            onClick={() => updateBooking(b.id, { status: 'COMPLETED' })}
-                          >
-                            Complete
-                          </button>
-                        )}
-                        {b.status !== 'CANCELLED' && b.status !== 'COMPLETED' && (
-                          <button
-                            type="button"
-                            className="btn btn-danger"
-                            onClick={() => updateBooking(b.id, { status: 'CANCELLED' })}
-                          >
-                            Cancel
-                          </button>
-                        )}
-                        <a
-                          href={formatWhatsAppGuest(b)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="btn btn-saffron"
-                        >
-                          <MessageCircle size={14} /> WhatsApp Guest
-                        </a>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
+
+              {bookingDetailId
+                ? createPortal(
+                    (() => {
+                      const b = bookings.find((row) => row.id === bookingDetailId);
+                      if (!b) return null;
+                      const close = () => setBookingDetailId(null);
+                      return (
+                        <div className="order-modal-scrim" role="presentation" onClick={close}>
+                          <div
+                            className="order-modal booking-detail-modal"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label="Booking details"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <header className="order-modal-head">
+                              <div>
+                                <h3>{b.customerName || 'Guest'}</h3>
+                                <p>
+                                  {b.code} · {b.date} · {b.timeSlot} · {b.guestCount} guests
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                onClick={close}
+                                aria-label="Close"
+                              >
+                                <X size={18} />
+                              </button>
+                            </header>
+
+                            <div className="order-modal-items booking-detail-body">
+                              <div className="booking-detail-row">
+                                <span>Status</span>
+                                <strong className={`badge badge-${b.status}`}>{b.status}</strong>
+                              </div>
+                              <div className="booking-detail-row">
+                                <span>Type</span>
+                                <strong>{b.type}</strong>
+                              </div>
+                              <div className="booking-detail-row">
+                                <span>Phone</span>
+                                <a href={`tel:${b.customerPhone}`}>{b.customerPhone}</a>
+                              </div>
+                              {b.utmSource ? (
+                                <div className="booking-detail-row">
+                                  <span>Source</span>
+                                  <strong>via {b.utmSource}</strong>
+                                </div>
+                              ) : null}
+                              {b.occasionNotes ? (
+                                <div className="booking-detail-notes">
+                                  <span>Notes</span>
+                                  <p>{b.occasionNotes}</p>
+                                </div>
+                              ) : null}
+                              {Array.isArray(b.addons) && b.addons.length > 0 ? (
+                                <div className="booking-detail-notes">
+                                  <span>Add-ons</span>
+                                  <p>{b.addons.join(', ')}</p>
+                                </div>
+                              ) : null}
+
+                              <label className="field">
+                                <span>Space</span>
+                                <select
+                                  className="select"
+                                  value={b.spaceId || ''}
+                                  onChange={(e) =>
+                                    updateBooking(b.id, {
+                                      spaceId: e.target.value || null,
+                                      tableId: null,
+                                    })
+                                  }
+                                >
+                                  <option value="">Unassigned</option>
+                                  {spaces.map((sp) => (
+                                    <option key={sp.id} value={sp.id}>
+                                      {sp.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label className="field">
+                                <span>Table</span>
+                                <select
+                                  className="select"
+                                  value={b.tableId || ''}
+                                  disabled={!b.spaceId}
+                                  onChange={(e) =>
+                                    updateBooking(b.id, { tableId: e.target.value || null })
+                                  }
+                                >
+                                  <option value="">
+                                    {b.type === 'TABLE' ? 'Unassigned table' : 'Whole space / N/A'}
+                                  </option>
+                                  {tablesForSpace(b.spaceId).map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.label} ({t.seats} seats)
+                                      {t.active === false ? ' · inactive' : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+
+                            <footer className="order-modal-foot booking-detail-foot">
+                              <a
+                                href={formatWhatsAppGuest(b)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn btn-saffron"
+                              >
+                                <MessageCircle size={14} /> WhatsApp
+                              </a>
+                              <div className="booking-detail-actions">
+                                {b.status === 'PENDING' ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-bamboo"
+                                    onClick={() => updateBooking(b.id, { status: 'CONFIRMED' })}
+                                  >
+                                    Confirm
+                                  </button>
+                                ) : null}
+                                {b.status === 'CONFIRMED' ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-dark"
+                                    onClick={() => updateBooking(b.id, { status: 'SEATED' })}
+                                  >
+                                    Seated
+                                  </button>
+                                ) : null}
+                                {(b.status === 'CONFIRMED' || b.status === 'SEATED') && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline"
+                                    onClick={() => updateBooking(b.id, { status: 'COMPLETED' })}
+                                  >
+                                    Complete
+                                  </button>
+                                )}
+                                {b.status !== 'CANCELLED' && b.status !== 'COMPLETED' ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger"
+                                    onClick={() => updateBooking(b.id, { status: 'CANCELLED' })}
+                                  >
+                                    Cancel
+                                  </button>
+                                ) : null}
+                              </div>
+                            </footer>
+                          </div>
+                        </div>
+                      );
+                    })(),
+                    document.body,
+                  )
+                : null}
             </section>
           )}
 

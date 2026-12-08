@@ -12,6 +12,7 @@ const DEFAULT_MENUS = [
   'dashboard',
   'kitchen',
   'orders',
+  'eightysix',
   'bookings',
   'spaces',
   'tables',

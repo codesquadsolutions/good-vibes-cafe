@@ -193,3 +193,8 @@ CORS_ORIGIN="https://cafegoodvibes.in,https://www.cafegoodvibes.in,https://order
 ```
 
 Then recreate API only (command above).
+
+
+nano /var/www/good-vibes-cafe/app/.env
+
+cd /root && docker compose up -d --no-deps --force-recreate good-vibes-api

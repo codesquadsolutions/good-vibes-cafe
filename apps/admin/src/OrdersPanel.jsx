@@ -1,33 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Ban, CircleDollarSign, Printer, RefreshCw, ShoppingBag } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Ban, CircleDollarSign, Eye, Printer, RefreshCw, ShoppingBag, X } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
-
-/** Mirrors booking-app catalog keys for 86 board */
-const CATALOG = [
-  { key: 'espresso', name: 'Espresso' },
-  { key: 'cappuccino', name: 'Cappuccino' },
-  { key: 'latte', name: 'Café Latte' },
-  { key: 'filter', name: 'Filter Coffee' },
-  { key: 'mocha', name: 'Mocha' },
-  { key: 'coldcoffee', name: 'Cold Coffee' },
-  { key: 'lemonade', name: 'Fresh Lemonade' },
-  { key: 'mojito', name: 'Mint Mojito' },
-  { key: 'icedtea', name: 'Peach Iced Tea' },
-  { key: 'smoothie', name: 'Berry Smoothie' },
-  { key: 'mango', name: 'Mango Shake' },
-  { key: 'sandwich', name: 'Grilled Veg Sandwich' },
-  { key: 'maggi', name: 'Cheese Maggi' },
-  { key: 'fries', name: 'Peri Peri Fries' },
-  { key: 'burger', name: 'Crispy Veg Burger' },
-  { key: 'wrap', name: 'Paneer Tikka Wrap' },
-  { key: 'garlic', name: 'Cheesy Garlic Bread' },
-  { key: 'brownie', name: 'Walnut Brownie' },
-  { key: 'cheesecake', name: 'Blueberry Cheesecake' },
-  { key: 'margherita', name: 'Margherita pizza' },
-  { key: 'garden', name: 'Garden Fresh pizza' },
-  { key: 'loaded', name: 'Loaded Pepperoni pizza' },
-];
 
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -40,38 +15,100 @@ function modeLabel(mode, tableNumber) {
   return mode;
 }
 
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function itemCountLabel(count) {
+  return `${count} item${count === 1 ? '' : 's'}`;
+}
+
+function ItemsModal({ detail, onClose }) {
+  if (!detail || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="order-modal-scrim" role="presentation" onClick={onClose}>
+      <div
+        className="order-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Ordered items"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="order-modal-head">
+          <div>
+            <h3>{detail.title}</h3>
+            <p>{detail.subtitle}</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={onClose}
+            aria-label="Close"
+          >
+            <X size={18} />
+          </button>
+        </header>
+
+        <ul className="order-modal-items">
+          {detail.items.length ? (
+            detail.items.map((item, index) => (
+              <li key={item.id || `${item.name}-${index}`}>
+                <span className="order-modal-qty">{item.quantity}×</span>
+                <span className="order-modal-copy">
+                  <strong>{item.name}</strong>
+                  {item.description ? <em>{item.description}</em> : null}
+                </span>
+                {item.lineTotal != null || item.price != null ? (
+                  <span className="order-modal-price">
+                    {money(item.lineTotal ?? Number(item.price || 0) * Number(item.quantity || 0))}
+                  </span>
+                ) : null}
+              </li>
+            ))
+          ) : (
+            <li className="order-modal-empty">No items on this order.</li>
+          )}
+        </ul>
+
+        <footer className="order-modal-foot">
+          <span>{itemCountLabel(detail.items.length)}</span>
+          <strong>{money(detail.total)}</strong>
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export default function OrdersPanel({ onError }) {
   const [orders, setOrders] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState(null);
-  const [holds, setHolds] = useState({});
   const [status, setStatus] = useState('ALL');
   const [q, setQ] = useState('');
   const [todayOnly, setTodayOnly] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [savingHold, setSavingHold] = useState('');
+  const [itemsDetail, setItemsDetail] = useState(null);
 
   const load = async () => {
     try {
       setLoading(true);
-      const [ordersRes, statsRes, holdsRes, sessionsRes] = await Promise.all([
+      const [ordersRes, statsRes, sessionsRes] = await Promise.all([
         adminApi.foodOrders({
           status: status === 'ALL' ? '' : status,
           q,
           today: todayOnly ? '1' : '',
         }),
         adminApi.orderStats(),
-        adminApi.catalogHolds(),
         adminApi.tableSessions({ status: 'active' }),
       ]);
       setOrders(ordersRes.orders || []);
       setStats(statsRes);
       setSessions(sessionsRes.sessions || []);
-      const map = {};
-      (holdsRes.holds || []).forEach((h) => {
-        map[h.key] = h;
-      });
-      setHolds(map);
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not load orders');
     } finally {
@@ -86,10 +123,19 @@ export default function OrdersPanel({ onError }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, todayOnly]);
 
-  const heldCount = useMemo(
-    () => CATALOG.filter((item) => holds[item.key]?.held).length,
-    [holds],
-  );
+  useEffect(() => {
+    if (!itemsDetail) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setItemsDetail(null);
+    };
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [itemsDetail]);
 
   const sessionById = useMemo(() => {
     const map = new Map();
@@ -201,68 +247,68 @@ export default function OrdersPanel({ onError }) {
     }
   };
 
-  const toggleHold = async (item) => {
-    const currentlyHeld = Boolean(holds[item.key]?.held);
-    setSavingHold(item.key);
-    try {
-      const res = await adminApi.setCatalogHold(item.key, {
-        key: item.key,
-        name: item.name,
-        held: !currentlyHeld,
-      });
-      setHolds((prev) => ({ ...prev, [item.key]: res.hold }));
-    } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Could not update 86 status');
-    } finally {
-      setSavingHold('');
-    }
+  const openSessionItems = (row) => {
+    setItemsDetail({
+      title: `Table ${row.tableNumber}`,
+      subtitle: `${row.code} · ${row.roundCount} round${row.roundCount === 1 ? '' : 's'} · ${row.customerName || 'Guest'}`,
+      items: row.items || [],
+      total: row.total,
+    });
+  };
+
+  const openOrderItems = (order) => {
+    setItemsDetail({
+      title: modeLabel(order.mode, order.tableNumber),
+      subtitle: `#${order.number} · ${order.customerName || 'Guest'}`,
+      items: order.items || [],
+      total: order.total,
+    });
   };
 
   return (
     <section className="page-section orders-page">
-      <div className="stage-top">
+      <div className="stage-top orders-top">
         <div className="greeting">
           <h1 className="page-title">
-            <ShoppingBag size={22} style={{ marginRight: 8, verticalAlign: '-4px' }} />
+            <ShoppingBag size={18} className="orders-title-icon" aria-hidden="true" />
             Orders
           </h1>
-          <p>Manager view — open table tabs, kitchen tickets, and 86 the QR menu.</p>
+          <p>Open tabs, kitchen tickets, and bills.</p>
         </div>
-        <div className="stage-actions">
-          <button type="button" className="btn btn-ghost" onClick={load}>
+        <div className="stage-actions orders-top-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon orders-refresh-btn"
+            onClick={load}
+            aria-label="Refresh"
+            title="Refresh"
+          >
             <RefreshCw size={16} />
-            Refresh
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       <div className="orders-stats">
         <div className="stat-card">
-          <CircleDollarSign size={18} />
+          <CircleDollarSign size={16} aria-hidden="true" />
           <div>
             <strong>{money(stats?.revenueToday || 0)}</strong>
-            <span>Revenue today</span>
+            <span>Revenue</span>
           </div>
         </div>
         <div className="stat-card">
-          <ShoppingBag size={18} />
+          <ShoppingBag size={16} aria-hidden="true" />
           <div>
             <strong>{stats?.openTabs ?? sessions.length}</strong>
             <span>Open tabs</span>
           </div>
         </div>
         <div className="stat-card">
-          <Ban size={18} />
+          <Ban size={16} aria-hidden="true" />
           <div>
             <strong>{stats?.billsRequested ?? '—'}</strong>
-            <span>Bills requested</span>
-          </div>
-        </div>
-        <div className="stat-card">
-          <Ban size={18} />
-          <div>
-            <strong>{heldCount}</strong>
-            <span>Items 86’d</span>
+            <span>Bills</span>
           </div>
         </div>
       </div>
@@ -322,9 +368,8 @@ export default function OrdersPanel({ onError }) {
         </div>
       ) : null}
 
-      <div className="orders-layout">
-        <div className="orders-main">
-          <div className="toolbar-row">
+      <div className="orders-main">
+          <div className="toolbar-row orders-toolbar">
             <input
               type="search"
               placeholder="Search name, phone, order #"
@@ -360,194 +405,159 @@ export default function OrdersPanel({ onError }) {
           ) : !billRows.length ? (
             <div className="empty-state">No food orders match these filters.</div>
           ) : (
-            <div className="orders-table-wrap">
-              <table className="orders-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>When</th>
-                    <th>Guest</th>
-                    <th>Mode</th>
-                    <th>Items</th>
-                    <th>Total</th>
-                    <th>Status</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {billRows.map((row) => {
-                    if (row.kind === 'session') {
-                      const statusClass =
-                        row.status === 'bill_requested'
-                          ? 'ready'
-                          : row.status === 'open'
-                            ? 'sent'
-                            : row.status;
-                      return (
-                        <tr key={`session-${row.id}`}>
-                          <td>
-                            <strong>Bill</strong>
-                            <div className="muted">{row.code}</div>
-                          </td>
-                          <td>
-                            {new Date(row.createdAt).toLocaleTimeString('en-IN', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </td>
-                          <td>
-                            <div>{row.customerName}</div>
-                            <div className="muted">+91 {row.customerPhone}</div>
-                          </td>
-                          <td>
-                            Table {row.tableNumber}
-                            <div className="muted">
-                              {row.roundCount} round{row.roundCount === 1 ? '' : 's'} · one bill
-                            </div>
-                          </td>
-                          <td>
-                            {row.items.slice(0, 4).map((item) => (
-                              <div key={item.id}>
-                                {item.quantity}× {item.name}
-                              </div>
-                            ))}
-                            {row.items.length > 4 ? (
-                              <div className="muted">+{row.items.length - 4} more</div>
-                            ) : null}
-                          </td>
-                          <td>{money(row.total)}</td>
-                          <td>
-                            <span className={`status-pill ${statusClass}`}>
-                              {row.status === 'bill_requested' ? 'bill' : row.status}
-                            </span>
-                          </td>
-                          <td className="row-actions">
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-icon"
-                              onClick={() => printTableSessionBill(row.session)}
-                              title="Print bill"
-                            >
-                              <Printer size={15} />
-                            </button>
-                            {row.status === 'open' || row.status === 'bill_requested' ? (
-                              <button
-                                type="button"
-                                className="btn btn-dark"
-                                onClick={() => {
-                                  printTableSessionBill(row.session, { paidBy: 'Counter' });
-                                  setSessionStatus(row.session, 'paid');
-                                }}
-                              >
-                                Mark paid
-                              </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      );
-                    }
+            <div className="orders-card-list">
+              {billRows.map((row) => {
+                if (row.kind === 'session') {
+                  const statusClass =
+                    row.status === 'bill_requested'
+                      ? 'ready'
+                      : row.status === 'open'
+                        ? 'sent'
+                        : row.status;
+                  return (
+                    <article key={`session-${row.id}`} className="order-card">
+                      <div className="order-card-top">
+                        <div className="order-card-main">
+                          <strong>Table {row.tableNumber}</strong>
+                          <span className="order-card-sub">
+                            Bill {row.code} · {formatTime(row.createdAt)}
+                          </span>
+                        </div>
+                        <span className={`status-pill ${statusClass}`}>
+                          {row.status === 'bill_requested' ? 'bill' : row.status}
+                        </span>
+                      </div>
 
-                    const order = row.order;
-                    return (
-                      <tr key={order.id}>
-                        <td><strong>{order.number}</strong></td>
-                        <td>
-                          {new Date(order.createdAt).toLocaleTimeString('en-IN', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </td>
-                        <td>
-                          <div>{order.customerName}</div>
-                          <div className="muted">+91 {order.customerPhone}</div>
-                        </td>
-                        <td>{modeLabel(order.mode, order.tableNumber)}</td>
-                        <td>
-                          {(order.items || []).slice(0, 3).map((item) => (
-                            <div key={item.id}>
-                              {item.quantity}× {item.name}
-                            </div>
-                          ))}
-                          {(order.items || []).length > 3 ? (
-                            <div className="muted">+{order.items.length - 3} more</div>
-                          ) : null}
-                        </td>
-                        <td>{money(order.total)}</td>
-                        <td><span className={`status-pill ${order.status}`}>{order.status}</span></td>
-                        <td className="row-actions">
+                      <div className="order-card-meta">
+                        <span>{row.customerName || 'Guest'}</span>
+                        <span>+91 {row.customerPhone || '—'}</span>
+                        <span>
+                          {row.roundCount} round{row.roundCount === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      <div className="order-card-foot">
+                        <div className="order-card-total">
+                          <strong>{money(row.total)}</strong>
+                          <button
+                            type="button"
+                            className="btn btn-outline order-view-btn"
+                            onClick={() => openSessionItems(row)}
+                          >
+                            <Eye size={15} />
+                            View · {itemCountLabel(row.items.length)}
+                          </button>
+                        </div>
+                        <div className="order-card-actions">
                           <button
                             type="button"
                             className="btn btn-ghost btn-icon"
-                            onClick={() => printKitchenTicket(order)}
-                            title="Print"
+                            onClick={() => printTableSessionBill(row.session)}
+                            title="Print bill"
+                            aria-label="Print bill"
                           >
                             <Printer size={15} />
                           </button>
-                          {order.status === 'sent' || order.status === 'preparing' ? (
-                            <button
-                              type="button"
-                              className="btn btn-danger"
-                              onClick={() => setStatusFor(order, 'cancelled')}
-                            >
-                              Cancel
-                            </button>
-                          ) : null}
-                          {order.status === 'ready' ? (
+                          {row.status === 'open' || row.status === 'bill_requested' ? (
                             <button
                               type="button"
                               className="btn btn-dark"
-                              onClick={() => setStatusFor(order, 'served')}
+                              onClick={() => {
+                                printTableSessionBill(row.session, { paidBy: 'Counter' });
+                                setSessionStatus(row.session, 'paid');
+                              }}
                             >
-                              Served
+                              Mark paid
                             </button>
                           ) : null}
-                          {order.status === 'cancelled' ||
-                          order.status === 'served' ||
-                          order.status === 'ready' ? null : (
-                            <button
-                              type="button"
-                              className="btn btn-outline"
-                              onClick={() =>
-                                setStatusFor(order, order.status === 'sent' ? 'preparing' : 'ready')
-                              }
-                            >
-                              Advance
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                }
+
+                const order = row.order;
+                const items = order.items || [];
+                return (
+                  <article key={order.id} className="order-card">
+                    <div className="order-card-top">
+                      <div className="order-card-main">
+                        <strong>{modeLabel(order.mode, order.tableNumber)}</strong>
+                        <span className="order-card-sub">
+                          #{order.number} · {formatTime(order.createdAt)}
+                        </span>
+                      </div>
+                      <span className={`status-pill ${order.status}`}>{order.status}</span>
+                    </div>
+
+                    <div className="order-card-meta">
+                      <span>{order.customerName || 'Guest'}</span>
+                      <span>+91 {order.customerPhone || '—'}</span>
+                    </div>
+
+                    <div className="order-card-foot">
+                      <div className="order-card-total">
+                        <strong>{money(order.total)}</strong>
+                        <button
+                          type="button"
+                          className="btn btn-outline order-view-btn"
+                          onClick={() => openOrderItems(order)}
+                        >
+                          <Eye size={15} />
+                          View · {itemCountLabel(items.length)}
+                        </button>
+                      </div>
+                      <div className="order-card-actions">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          onClick={() => printKitchenTicket(order)}
+                          title="Print"
+                          aria-label="Print"
+                        >
+                          <Printer size={15} />
+                        </button>
+                        {order.status === 'sent' || order.status === 'preparing' ? (
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={() => setStatusFor(order, 'cancelled')}
+                          >
+                            Cancel
+                          </button>
+                        ) : null}
+                        {order.status === 'ready' ? (
+                          <button
+                            type="button"
+                            className="btn btn-dark"
+                            onClick={() => setStatusFor(order, 'served')}
+                          >
+                            Served
+                          </button>
+                        ) : null}
+                        {order.status === 'cancelled' ||
+                        order.status === 'served' ||
+                        order.status === 'ready' ? null : (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            onClick={() =>
+                              setStatusFor(order, order.status === 'sent' ? 'preparing' : 'ready')
+                            }
+                          >
+                            Advance
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
-        </div>
-
-        <aside className="eighty-six-board">
-          <header>
-            <h2>86 board</h2>
-            <p>Sold-out items hide on the QR ordering app.</p>
-          </header>
-          <div className="eighty-six-list">
-            {CATALOG.map((item) => {
-              const held = Boolean(holds[item.key]?.held);
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  className={`eighty-six-item ${held ? 'held' : ''}`}
-                  disabled={savingHold === item.key}
-                  onClick={() => toggleHold(item)}
-                >
-                  <span>{item.name}</span>
-                  <strong>{held ? '86’d' : 'Available'}</strong>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
       </div>
+
+      <ItemsModal detail={itemsDetail} onClose={() => setItemsDetail(null)} />
     </section>
   );
 }
