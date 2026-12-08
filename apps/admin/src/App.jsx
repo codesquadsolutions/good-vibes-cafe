@@ -18,6 +18,7 @@ import {
   Pencil,
   Play,
   Plus,
+  QrCode,
   Search,
   ShoppingBag,
   Table2,
@@ -29,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
+import { downloadTableQr, orderTableNumber } from './lib/tableQr';
 import EightySixPanel from './EightySixPanel';
 import KitchenPanel from './KitchenPanel';
 import OrdersPanel from './OrdersPanel';
@@ -1017,6 +1019,15 @@ export default function App() {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update table');
+    }
+  };
+
+  const handleDownloadTableQr = async (table) => {
+    try {
+      setError('');
+      await downloadTableQr(table);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not download QR');
     }
   };
 
@@ -2767,7 +2778,13 @@ export default function App() {
           {tab === 'tables' && (
             <section className="page-section tables-page">
               <div className="page-head tables-head">
-                <h2 className="page-title">Tables</h2>
+                <div>
+                  <h2 className="page-title">Tables</h2>
+                  <p className="page-sub">
+                    Download a QR for each table (label needs a number, e.g. T5). Guests scan it to
+                    open order.cafegoodvibes.in with that table locked.
+                  </p>
+                </div>
                 <div className="page-head-actions">
                   <button
                     type="button"
@@ -2891,6 +2908,23 @@ export default function App() {
                               </div>
                             </div>
                             <div className="table-row-actions">
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-icon"
+                                aria-label={
+                                  orderTableNumber(table)
+                                    ? `Download order QR for ${table.label}`
+                                    : `Add a number to ${table.label} to download QR`
+                                }
+                                title={
+                                  orderTableNumber(table)
+                                    ? `Download QR → order table ${orderTableNumber(table)}`
+                                    : 'Label needs a number (e.g. T5) for order QR'
+                                }
+                                onClick={() => handleDownloadTableQr(table)}
+                              >
+                                <QrCode size={15} />
+                              </button>
                               <button
                                 type="button"
                                 className="btn btn-outline btn-icon"

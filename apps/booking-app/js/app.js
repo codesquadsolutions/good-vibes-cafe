@@ -10,18 +10,54 @@
   const KEY = 'gvc.v1';
 
   /* ---------------- state ---------------- */
-  const defaults = { cart: [], orders: [], table: null, mode: null, name: '', phone: '', address: '', counter: 356, sessionId: null, sessionCode: null };
+  const defaults = {
+    cart: [],
+    orders: [],
+    table: null,
+    tableLocked: false,
+    mode: null,
+    name: '',
+    phone: '',
+    address: '',
+    counter: 356,
+    sessionId: null,
+    sessionCode: null,
+  };
   let S = Object.assign({}, defaults);
   try { S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* ignore */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
   let soldOut = new Set();
   const API = window.GVC_API;
 
-  // table from the QR code:  index.html?table=5
+  // table from the QR / NFC sticker:  ?table=5&lock=1  (guests cannot change it)
   (function readTable() {
-    const t = parseInt(new URLSearchParams(location.search).get('table'), 10);
-    if (t >= 1 && t <= 99) { S.table = t; save(); }
+    const params = new URLSearchParams(location.search);
+    const t = parseInt(params.get('table'), 10);
+    if (t >= 1 && t <= 99) {
+      S.table = t;
+      S.tableLocked = true;
+      S.mode = 'dine';
+      save();
+      return;
+    }
+    // No sticker in the URL: keep table only while an open tab is on this phone
+    if (!S.sessionCode) {
+      S.table = null;
+      S.tableLocked = false;
+      if (S.mode === 'dine') S.mode = 'pickup';
+      save();
+    } else if (S.table) {
+      S.tableLocked = true;
+      save();
+    }
   })();
+
+  function tableChipHtml() {
+    if (S.tableLocked && S.table) {
+      return `<span class="table-chip locked" title="Table set by your table QR"><i></i>Table ${S.table}</span>`;
+    }
+    return `<span class="table-chip muted" title="Scan the QR on your table to dine in"><i></i>Scan table QR</span>`;
+  }
 
   async function refreshSoldOut() {
     if (!API) return;
@@ -73,7 +109,10 @@
     if (!session) return;
     S.sessionId = session.id;
     S.sessionCode = session.code;
-    if (session.tableNumber) S.table = session.tableNumber;
+    if (session.tableNumber) {
+      S.table = session.tableNumber;
+      S.tableLocked = true;
+    }
     save();
   }
 
@@ -271,29 +310,13 @@
   const bagBtn = () => `<button class="icon-btn" data-act="cart" aria-label="Your order">${I.bag}${cartCount() ? `<b class="badge" data-cart>${cartCount()}</b>` : ''}</button>`;
   const brand = `<span class="brand">${esc(C.name)}</span>`;
 
-  /* ---------------- table picker ---------------- */
-  function tableSheet(done) {
-    let html = `<h3>Which table?</h3><p>It's on the little card on your table. We'll bring your order there.</p><div class="tables">`;
-    for (let i = 1; i <= C.tables; i++) html += `<button class="${S.table === i ? 'on' : ''}" data-t="${i}">${i}</button>`;
-    html += '</div>';
-    openSheet(html, o => {
-      o.addEventListener('click', e => {
-        const b = e.target.closest('[data-t]');
-        if (!b) return;
-        S.table = +b.dataset.t; save(); closeOverlay();
-        if (done) done(); else route();
-      });
-    });
-  }
-
   /* =================================================================
      MENU
   ================================================================= */
   function pageMenu() {
-    const tableChip = `<button class="table-chip" data-act="table"><i></i>${S.table ? 'Table ' + S.table : 'Choose table'}</button>`;
     const cats = CATS.map((c, i) => `<button class="chip${i === 0 ? ' on' : ''}" data-cat="${c.id}">${c.name}</button>`).join('');
     const el = mount(
-      `${topbar(`<span class="brand">${esc(C.name)}<small>${esc(C.tagline)}</small></span>`, '', tableChip + bagBtn())}
+      `${topbar(`<span class="brand">${esc(C.name)}<small>${esc(C.tagline)}</small></span>`, '', tableChipHtml() + bagBtn())}
        <div class="menu-hero"><h1 class="title">What are you <em>craving?</em></h1></div>
        <label class="search">${I.search}<input id="q" type="search" placeholder="Search coffee, pizza, brownie\u2026" autocomplete="off"></label>
        <div class="chips" id="chips">${cats}</div>
@@ -598,7 +621,8 @@
      CART / CHECKOUT
   ================================================================= */
   function pageCart() {
-    if (!S.mode) S.mode = S.table ? 'dine' : 'pickup';
+    if (S.tableLocked && S.table) S.mode = 'dine';
+    else if (!S.mode || S.mode === 'dine') S.mode = 'pickup';
     const el = mount(
       `${topbar(backBtn, '', '')}
        <div id="cartbody"></div>`,
@@ -606,6 +630,15 @@
     );
     const body = $('#cartbody', el);
     let dock;
+
+    function modeSegHtml() {
+      if (S.tableLocked && S.table) {
+        return `<div class="seg locked-mode"><button type="button" class="on" disabled>Dine in · Table ${S.table}</button></div>
+          <p class="note" style="margin-top:8px">Table is set from the QR on your table. Ask staff if you need a different seat.</p>`;
+      }
+      return `<div class="seg" id="mode">${[['pickup', 'Pick up'], ['delivery', 'Delivery']].map(([k, v]) => `<button data-m="${k}" class="${S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <p class="note" style="margin-top:8px">For dine-in, scan the QR code on your table.</p>`;
+    }
 
     function draw() {
       if (!S.cart.length) {
@@ -670,11 +703,11 @@
         <h1 class="title" style="margin-bottom:14px">Your <em>order</em></h1>
         ${lines}
         <div class="label">How would you like it?</div>
-        <div class="seg" id="mode">${[['pickup', 'Pick up'], ['dine', 'Dine in'], ['delivery', 'Delivery']].map(([k, v]) => `<button data-m="${k}" class="${S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+        ${modeSegHtml()}
         <div class="label">Your details</div>
         <div class="field"><label for="f-name">Name</label><input class="input" id="f-name" placeholder="Your name" autocomplete="name" value="${esc(S.name)}"></div>
         <div class="field"><label for="f-phone">Phone</label><input class="input" id="f-phone" type="tel" inputmode="tel" placeholder="10-digit mobile number" autocomplete="tel" value="${esc(S.phone)}"></div>
-        ${S.mode === 'dine' ? `<div class="field"><label for="f-table">Table</label><select class="input" id="f-table"><option value="">Select your table</option>${Array.from({ length: C.tables }, (_, i) => `<option value="${i + 1}"${S.table === i + 1 ? ' selected' : ''}>Table ${i + 1}</option>`).join('')}</select></div>` : ''}
+        ${S.mode === 'dine' && S.table ? `<div class="field"><label>Table</label><div class="input locked-input">Table ${S.table}</div></div>` : ''}
         ${S.mode === 'delivery' ? `<div class="field"><label for="f-addr">Delivery address</label><input class="input" id="f-addr" placeholder="House no., street, landmark" autocomplete="street-address" value="${esc(S.address)}"></div>` : ''}
         <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter${S.mode === 'dine' ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.</p>
         <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartTotal())}</span></div><div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
@@ -706,7 +739,16 @@
         save(); keep(draw); return;
       }
       const m = e.target.closest('[data-m]');
-      if (m) { S.mode = m.dataset.m; save(); keep(draw); return; }
+      if (m && !(S.tableLocked && S.table)) {
+        S.mode = m.dataset.m;
+        if (S.mode === 'dine' && !S.table) {
+          toast('Scan the QR on your table to dine in');
+          S.mode = 'pickup';
+        }
+        save();
+        keep(draw);
+        return;
+      }
       if (e.target.closest('#place')) place();
     });
     el.addEventListener('input', e => {
@@ -717,19 +759,20 @@
       if (id === 'f-addr') S.address = e.target.value;
       save();
     });
-    el.addEventListener('change', e => {
-      if (e.target.id === 'f-table') { S.table = e.target.value ? +e.target.value : null; save(); e.target.classList.remove('err'); }
-    });
     function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
 
     async function place() {
+      if (S.tableLocked && S.table) S.mode = 'dine';
       const bad = [];
       const name = S.name.trim();
       let digits = S.phone.replace(/\D/g, '');
       if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
       if (!name) bad.push('f-name');
       if (digits.length !== 10) bad.push('f-phone');
-      if (S.mode === 'dine' && !S.table) bad.push('f-table');
+      if (S.mode === 'dine' && !S.table) {
+        toast('Scan the QR on your table to dine in');
+        return;
+      }
       if (S.mode === 'delivery' && !S.address.trim()) bad.push('f-addr');
       if (bad.length) {
         bad.forEach(id => { const f = $('#' + id, el); if (f) { f.classList.remove('err'); void f.offsetWidth; f.classList.add('err'); } });
@@ -1053,7 +1096,7 @@
     const orders = otherOrders.map(orderCardHtml).join('');
 
     const el = mount(
-      `${topbar(`<span class="brand">${esc(C.name)}</span>`, '', S.table ? `<span class="table-chip" style="margin-right:2px"><i></i>Table ${S.table}</span>` : '')}
+      `${topbar(`<span class="brand">${esc(C.name)}</span>`, '', `<span style="margin-right:2px">${tableChipHtml()}</span>`)}
        <div class="page-pad" style="padding-bottom:110px">
          <h1 class="title" style="margin:6px 0 4px">Your <em>account</em></h1>
          <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Live pickup and your open tab also show under <b>Order</b>.</p>
@@ -1081,7 +1124,14 @@
           <div style="display:grid;gap:10px;margin-top:20px"><button class="cta live" data-yes>Clear</button><button class="cta" style="justify-content:center;color:var(--text)" data-no>Cancel</button></div>`, ov => {
           ov.addEventListener('click', ev => {
             if (ev.target.closest('[data-no]')) closeOverlay();
-            if (ev.target.closest('[data-yes]')) { const t = S.table; S = Object.assign({}, defaults, { table: t }); save(); closeOverlay(); route(); toast('Cleared'); }
+            if (ev.target.closest('[data-yes]')) {
+              const keep = { table: S.table, tableLocked: S.tableLocked, mode: S.tableLocked ? 'dine' : null };
+              S = Object.assign({}, defaults, keep);
+              save();
+              closeOverlay();
+              route();
+              toast('Cleared');
+            }
           });
         });
       }
@@ -1096,7 +1146,6 @@
     if (a === 'menu') return go('/menu');
     if (a === 'account') return go('/account');
     if (a === 'tab') return go('/tab/' + (S.sessionCode || ''));
-    if (a === 'table') return tableSheet();
   }
   /* ---------------- ready notifications ---------------- */
   let tickCount = 0;
