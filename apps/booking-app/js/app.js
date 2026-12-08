@@ -8,7 +8,7 @@
   const C = window.CAFE, P = window.PIZZA, MENU = window.MENU, CATS = window.CATEGORIES, ADDON = window.SIZE_ADDON;
   const PAIRS = window.PAIRS_BY_CAT || {};
   const root = document.getElementById('app');
-  const KEY = 'gvc.v1';
+  const SHARED_KEY = 'gvc.v1';
 
   /* ---------------- state ---------------- */
   const defaults = {
@@ -24,20 +24,82 @@
     sessionId: null,
     sessionCode: null,
   };
-  let S = Object.assign({}, defaults);
-  try { S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* ignore */ }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
+
+  function storageKeyFor(table) {
+    const n = Number(table);
+    return n >= 1 && n <= 99 ? SHARED_KEY + '.t' + n : SHARED_KEY;
+  }
+
+  function loadState(key) {
+    try {
+      return Object.assign({}, defaults, JSON.parse(localStorage.getItem(key) || '{}'));
+    } catch (e) {
+      return Object.assign({}, defaults);
+    }
+  }
+
+  function tableFromSessionCode(code) {
+    const m = String(code || '').match(/^T(\d{1,2})-/i);
+    if (!m) return null;
+    const n = Number(m[1]);
+    return n >= 1 && n <= 99 ? n : null;
+  }
+
+  const bootParams = new URLSearchParams(location.search);
+  const bootTable = parseInt(bootParams.get('table'), 10);
+  const qrTable = bootTable >= 1 && bootTable <= 99 ? bootTable : null;
+
+  // Each QR table gets its own localStorage — scanning T2 must not show T1's tab
+  let S = loadState(qrTable ? storageKeyFor(qrTable) : SHARED_KEY);
+
+  // Carry name/phone from shared profile so guests don't retype when switching tables
+  if (qrTable) {
+    try {
+      const shared = JSON.parse(localStorage.getItem(SHARED_KEY) || '{}');
+      if (!S.name && shared.name) S.name = shared.name;
+      if (!S.phone && shared.phone) S.phone = shared.phone;
+    } catch (e) { /* ignore */ }
+  }
+
+  function save() {
+    try {
+      const key = storageKeyFor(S.tableLocked && S.table ? S.table : null);
+      localStorage.setItem(key, JSON.stringify(S));
+      // Keep a shared profile for name/phone across tables
+      const shared = loadState(SHARED_KEY);
+      shared.name = S.name || shared.name;
+      shared.phone = S.phone || shared.phone;
+      localStorage.setItem(SHARED_KEY, JSON.stringify(shared));
+    } catch (e) { /* ignore */ }
+  }
+
   let soldOut = new Set();
   const API = window.GVC_API;
 
   // table from the QR / NFC sticker:  ?table=5&lock=1  (guests cannot change it)
   (function readTable() {
-    const params = new URLSearchParams(location.search);
-    const t = parseInt(params.get('table'), 10);
-    if (t >= 1 && t <= 99) {
-      S.table = t;
+    if (qrTable) {
+      S.table = qrTable;
       S.tableLocked = true;
       S.mode = 'dine';
+      // Drop any open #/tab/T1-… hash when this scan is for a different table
+      const hash = location.hash || '';
+      const tabMatch = hash.match(/^#\/tab\/(T\d{1,2}-[A-Za-z0-9]+)/i);
+      if (tabMatch) {
+        const tabTable = tableFromSessionCode(tabMatch[1]);
+        if (tabTable && tabTable !== qrTable) {
+          S.sessionId = null;
+          S.sessionCode = null;
+          history.replaceState(null, '', location.pathname + location.search + '#/menu');
+        }
+      }
+      // Never keep a session that belongs to another table
+      const sessionTable = tableFromSessionCode(S.sessionCode);
+      if (sessionTable && sessionTable !== qrTable) {
+        S.sessionId = null;
+        S.sessionCode = null;
+        S.cart = [];
+      }
       save();
       return;
     }
@@ -108,13 +170,19 @@
 
   function rememberSession(session) {
     if (!session) return;
+    const sessionTable = Number(session.tableNumber) || tableFromSessionCode(session.code);
+    // Locked QR table must never adopt another table's tab
+    if (S.tableLocked && S.table && sessionTable && sessionTable !== S.table) {
+      return false;
+    }
     S.sessionId = session.id;
     S.sessionCode = session.code;
-    if (session.tableNumber) {
-      S.table = session.tableNumber;
+    if (sessionTable) {
+      S.table = sessionTable;
       S.tableLocked = true;
     }
     save();
+    return true;
   }
 
   function mapServerSession(remote) {
@@ -801,7 +869,19 @@
   /* =================================================================
      CART / CHECKOUT
   ================================================================= */
+  function dropForeignSession() {
+    const sessionTable = tableFromSessionCode(S.sessionCode);
+    if (S.tableLocked && S.table && sessionTable && sessionTable !== S.table) {
+      S.sessionId = null;
+      S.sessionCode = null;
+      save();
+      return true;
+    }
+    return false;
+  }
+
   function pageCart() {
+    dropForeignSession();
     if (S.tableLocked && S.table) S.mode = 'dine';
     else if (!S.mode || S.mode === 'dine') S.mode = 'pickup';
     const el = mount(
@@ -1157,6 +1237,16 @@
     const key = code || S.sessionCode;
     if (!key) { go('/account', true); return; }
 
+    const tabTable = tableFromSessionCode(key);
+    if (S.tableLocked && S.table && tabTable && tabTable !== S.table) {
+      S.sessionId = null;
+      S.sessionCode = null;
+      save();
+      toast('That tab belongs to another table — scan this table’s QR to order');
+      go('/menu', true);
+      return;
+    }
+
     const el = mount(
       `<div class="track tab-page">
         <button class="icon-btn close" data-act="menu" aria-label="Close">${I.close}</button>
@@ -1242,7 +1332,21 @@
       try {
         const data = await API.getSession(key);
         session = mapServerSession(data.session);
-        (session.orders || []).forEach((o) => upsertLocalOrder(o));
+        if (S.tableLocked && S.table && session.tableNumber && session.tableNumber !== S.table) {
+          S.sessionId = null;
+          S.sessionCode = null;
+          save();
+          toast('That tab belongs to another table');
+          go('/menu', true);
+          return;
+        }
+        if (!rememberSession(session)) {
+          go('/menu', true);
+          return;
+        }
+        (session.orders || []).forEach((o) => {
+          if (!S.tableLocked || !S.table || o.table === S.table) upsertLocalOrder(o);
+        });
         render();
       } catch (err) {
         $('#tab-lead', el).textContent = err && err.message ? err.message : 'Could not load tab';
@@ -1278,6 +1382,7 @@
      ACCOUNT
   ================================================================= */
   function pageAccount() {
+    dropForeignSession();
     // Dine-in always lives on the table tab — never list as separate tickets
     const otherOrders = S.orders.filter((o) => o.mode !== 'dine');
     const tabCard = S.sessionCode

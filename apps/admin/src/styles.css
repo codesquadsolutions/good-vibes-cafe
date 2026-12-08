@@ -4625,17 +4625,6 @@ button.kpi-chip:active {
     flex: 0 0 auto;
   }
 
-  .orders-refresh-btn {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    padding: 0;
-  }
-
-  .orders-refresh-btn span {
-    display: none;
-  }
-
   .orders-page .orders-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

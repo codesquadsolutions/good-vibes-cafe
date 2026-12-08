@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Ban, RefreshCw } from 'lucide-react';
+import { Ban } from 'lucide-react';
 import { adminApi } from './lib/api';
 
 /** Mirrors booking-app catalog keys for 86 board */
@@ -84,18 +84,6 @@ export default function EightySixPanel({ onError }) {
             86 Board
           </h1>
           <p>Mark sold-out items so they hide on the QR ordering app.</p>
-        </div>
-        <div className="stage-actions orders-top-actions">
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon orders-refresh-btn"
-            onClick={load}
-            aria-label="Refresh"
-            title="Refresh"
-          >
-            <RefreshCw size={16} />
-            <span>Refresh</span>
-          </button>
         </div>
       </div>
 

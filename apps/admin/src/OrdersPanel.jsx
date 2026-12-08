@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, CircleDollarSign, Eye, Printer, RefreshCw, ShoppingBag, X } from 'lucide-react';
+import { Ban, CircleDollarSign, Eye, Printer, ShoppingBag, X } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
 
@@ -274,18 +274,6 @@ export default function OrdersPanel({ onError }) {
             Orders
           </h1>
           <p>Open tabs, kitchen tickets, and bills.</p>
-        </div>
-        <div className="stage-actions orders-top-actions">
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon orders-refresh-btn"
-            onClick={load}
-            aria-label="Refresh"
-            title="Refresh"
-          >
-            <RefreshCw size={16} />
-            <span>Refresh</span>
-          </button>
         </div>
       </div>
 
