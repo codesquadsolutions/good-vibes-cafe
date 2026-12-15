@@ -337,6 +337,8 @@ async function ensureDefaultData() {
                             note: item.note || null,
                             sortOrder: index + 1,
                             active: true,
+                            gstRate: 5,
+                            priceIncludesGst: true,
                         })),
                     },
                 },

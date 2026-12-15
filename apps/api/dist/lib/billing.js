@@ -106,6 +106,8 @@ function shopConfig() {
         address: process.env.SHOP_ADDRESS?.trim() || 'Bogadi · Mysuru',
         gstin: process.env.SHOP_GSTIN?.trim() || '',
         billPrefix: process.env.BILL_PREFIX?.trim() || 'GVC',
+        upiId: process.env.SHOP_UPI_ID?.trim() || '9916087397-3@ybl',
+        upiQrUrl: process.env.SHOP_UPI_QR_URL?.trim() || '/upi-qr.jpeg',
     };
 }
 async function nextBillNo(tx = prisma_1.prisma) {

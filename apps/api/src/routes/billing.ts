@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import {
   ACTIVE_SESSION_STATUSES,
   cafeToday,
+  ensureDineSession,
   nextFoodOrderNumber,
   serializeTableSession,
   sessionInclude,
@@ -70,6 +71,18 @@ const voidSchema = z.object({
 const changePaymentSchema = z.object({
   paymentMethod: z.enum(['cash', 'upi', 'card', 'CASH', 'UPI', 'CARD']),
   paymentReference: z.string().trim().max(80).optional().nullable(),
+});
+
+const openTabSchema = z.object({
+  tableNumber: z.coerce.number().int().min(1).max(99),
+  customerName: z.string().trim().max(80).optional().nullable(),
+  customerPhone: phoneSchema,
+});
+
+const addItemsSchema = z.object({
+  items: z.array(cartLineSchema).min(1).max(40),
+  customerName: z.string().trim().max(80).optional().nullable(),
+  customerPhone: phoneSchema,
 });
 
 async function resolveCartItems(items: z.infer<typeof cartLineSchema>[]) {
@@ -151,6 +164,123 @@ router.get('/open-tabs', async (_req, res, next) => {
       take: 100,
     });
     res.json({ sessions: sessions.map(serializeTableSession) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/open-tab', async (req, res, next) => {
+  try {
+    const data = openTabSchema.parse(req.body);
+    const table = await prisma.cafeTable.findFirst({
+      where: {
+        active: true,
+        orderNumber: data.tableNumber,
+      },
+    });
+    if (!table) {
+      return res.status(404).json({
+        error: `No active floor table with order number ${data.tableNumber}`,
+      });
+    }
+
+    const session = await prisma.$transaction(async (tx) => {
+      const opened = await ensureDineSession(tx, {
+        tableNumber: data.tableNumber,
+        customerName: data.customerName?.trim() || 'Guest',
+        customerPhone: data.customerPhone || '0000000000',
+      });
+      return tx.tableSession.findUniqueOrThrow({
+        where: { id: opened.id },
+        include: billingSessionInclude,
+      });
+    });
+
+    res.status(201).json({ session: serializeTableSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sessions/:id/items', async (req, res, next) => {
+  try {
+    const data = addItemsSchema.parse(req.body);
+    const existing = await prisma.tableSession.findUnique({
+      where: { id: req.params.id },
+      include: billingSessionInclude,
+    });
+    if (!existing) return res.status(404).json({ error: 'Session not found' });
+    if (
+      existing.status !== TableSessionStatus.OPEN &&
+      existing.status !== TableSessionStatus.BILL_REQUESTED
+    ) {
+      return res.status(409).json({ error: 'Can only add items to an open tab' });
+    }
+    if (existing.saleKind !== SaleKind.DINE_IN || existing.tableNumber == null) {
+      return res.status(409).json({ error: 'Not a dine-in tab' });
+    }
+
+    const lines = await resolveCartItems(data.items);
+    const orderTotal = lines.reduce((s, l) => s + l.lineTotal, 0);
+    const customerName =
+      data.customerName?.trim() || existing.customerName || 'Guest';
+    const customerPhone =
+      data.customerPhone || existing.customerPhone || '0000000000';
+
+    const session = await prisma.$transaction(async (tx) => {
+      if (existing.status === TableSessionStatus.BILL_REQUESTED) {
+        await tx.tableSession.update({
+          where: { id: existing.id },
+          data: {
+            status: TableSessionStatus.OPEN,
+            billRequestedAt: null,
+            customerName,
+            customerPhone,
+          },
+        });
+      } else {
+        await tx.tableSession.update({
+          where: { id: existing.id },
+          data: { customerName, customerPhone },
+        });
+      }
+
+      const maxRound = existing.orders.reduce((max, o) => Math.max(max, o.round || 0), 0);
+      const number = await nextFoodOrderNumber(tx);
+      await tx.foodOrder.create({
+        data: {
+          number,
+          mode: FoodOrderMode.DINE,
+          status: FoodOrderStatus.SENT,
+          customerName,
+          customerPhone,
+          tableNumber: existing.tableNumber,
+          total: orderTotal,
+          sessionId: existing.id,
+          round: maxRound + 1,
+          items: {
+            create: lines.map((line) => ({
+              name: line.name,
+              description: line.description,
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+              lineTotal: line.lineTotal,
+              kind: line.kind,
+              catalogKey: line.catalogKey,
+              gstRate: line.gstRate,
+              priceIncludesGst: line.priceIncludesGst,
+            })),
+          },
+        },
+      });
+
+      return tx.tableSession.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: billingSessionInclude,
+      });
+    });
+
+    res.status(201).json({ session: serializeTableSession(session) });
   } catch (err) {
     next(err);
   }

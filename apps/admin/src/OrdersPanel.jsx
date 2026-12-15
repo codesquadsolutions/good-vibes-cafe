@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Eye, Printer, ShoppingBag, X } from 'lucide-react';
+import { Ban, CircleDollarSign, Eye, Printer, ShoppingBag, X } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
 

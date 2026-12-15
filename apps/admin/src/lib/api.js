@@ -174,6 +174,16 @@ export const adminApi = {
   billingShop: () => request('/api/admin/billing/shop'),
   billingMenu: () => request('/api/admin/billing/menu'),
   billingOpenTabs: () => request('/api/admin/billing/open-tabs'),
+  billingOpenTab: (data) =>
+    request('/api/admin/billing/open-tab', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  billingAddItems: (id, data) =>
+    request(`/api/admin/billing/sessions/${id}/items`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   billingTakeaway: (data) =>
     request('/api/admin/billing/takeaway', {
       method: 'POST',
