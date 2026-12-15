@@ -10,6 +10,8 @@ const ROLE_OPTIONS = [
 
 const DEFAULT_MENUS = [
   'dashboard',
+  'billing',
+  'today',
   'kitchen',
   'orders',
   'eightysix',

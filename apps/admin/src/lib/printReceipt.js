@@ -1,4 +1,4 @@
-/** Thermal-style bill printout — matches Malnads Arogya shop receipt layout. */
+/** Thermal-style bill printout — Brew-style GST layout for Good Vibes Cafe. */
 
 function money(n) {
   return `₹${Number(n || 0).toLocaleString('en-IN', {
@@ -32,39 +32,95 @@ function stamp(isoOrDate = new Date()) {
     .replace(/\b(am|pm)\b/i, (part) => part.toLowerCase());
 }
 
+export const thermalCss = `
+  @page { size: 80mm auto; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 80mm;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    color: #000;
+    font: 12px/1.35 Georgia, "Times New Roman", serif;
+  }
+  .ticket { width: 80mm; padding: 4mm; }
+  .center { text-align: center; }
+  .shop { font-size: 16px; font-weight: 600; }
+  .tag { font-size: 11px; margin-top: 2px; }
+  .meta { font-size: 11px; margin-top: 4px; }
+  .line {
+    border: none;
+    border-top: 1px dashed #000;
+    margin: 8px 0;
+  }
+  .info { font-size: 11px; }
+  .sub { font-size: 10px; opacity: 0.7; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th { text-align: left; font-weight: 600; padding-bottom: 4px; }
+  th.qty, td.qty { width: 28px; }
+  th.amt, td.amt { width: 64px; text-align: right; }
+  td { padding: 3px 0; vertical-align: top; }
+  .row { display: flex; justify-content: space-between; font-size: 11px; margin: 2px 0; }
+  .total { font-size: 13px; font-weight: 700; margin-top: 4px; }
+  .thanks { text-align: center; font-size: 10px; margin-top: 12px; }
+`;
+
+/** Hidden iframe so the 80mm roll follows the bill height. */
+export function printThermalHtml(html) {
+  const prev = document.getElementById('thermal-print-frame');
+  if (prev) prev.remove();
+
+  const iframe = document.createElement('iframe');
+  iframe.id = 'thermal-print-frame';
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.style.cssText =
+    'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
+  if (!doc) {
+    window.print();
+    return false;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const win = iframe.contentWindow;
+  setTimeout(() => {
+    try {
+      win?.focus();
+      win?.print();
+    } catch {
+      /* ignore */
+    }
+  }, 150);
+  return true;
+}
+
 /**
- * @param {{
- *   title?: string,
- *   billNumber: string,
- *   subtitle?: string,
- *   metaLines?: string[],
- *   issuedAt?: string|Date,
- *   lines: { name: string, description?: string|null, quantity: number, unitPrice: number, lineTotal: number }[],
- *   total: number,
- *   footerNote?: string,
- *   paidBy?: string|null,
- * }} input
+ * Legacy / kitchen simple receipt (no GST breakdown).
  */
 export function printCafeReceipt(input) {
   const linesHtml = (input.lines || [])
     .map((line) => {
       const desc = line.description
-        ? `<div class="desc">${esc(line.description)}</div>`
+        ? `<div class="sub">${esc(line.description)}</div>`
         : '';
-      return `<div class="item">
-        <div class="row">
-          <div class="name">${esc(line.name)}${desc}</div>
-          <div class="qty">${esc(String(line.quantity))}</div>
-          <div class="amt">${money(line.lineTotal)}</div>
-        </div>
-        <div class="unit">@${money(line.unitPrice)}</div>
-      </div>`;
+      return `<tr>
+        <td>${esc(line.name)}${desc}</td>
+        <td class="qty">${esc(String(line.quantity))}</td>
+        <td class="amt">${money(line.lineTotal)}</td>
+      </tr>`;
     })
     .join('');
 
   const meta = (input.metaLines || [])
     .filter(Boolean)
-    .map((line) => `<div class="meta">${esc(line)}</div>`)
+    .map((line) => `<div class="info">${esc(line)}</div>`)
     .join('');
 
   const html = `<!doctype html>
@@ -72,167 +128,151 @@ export function printCafeReceipt(input) {
 <head>
   <meta charset="utf-8" />
   <title>${esc(input.billNumber)}</title>
-  <style>
-    @page { size: 80mm auto; margin: 4mm; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      color: #111;
-      background: #fff;
-      font-family: "Noto Sans", "Segoe UI", Arial, sans-serif;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .ticket {
-      width: 72mm;
-      max-width: 100%;
-      margin: 0 auto;
-      padding: 8px 2px 16px;
-    }
-    .center { text-align: center; }
-    .brand {
-      font-size: 22px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-      margin: 0 0 4px;
-    }
-    .sub {
-      font-size: 12px;
-      font-weight: 400;
-      margin: 0 0 2px;
-    }
-    .place {
-      font-size: 12px;
-      font-weight: 700;
-      margin: 0 0 8px;
-    }
-    .rule {
-      border: 0;
-      border-top: 1.6px dashed #222;
-      margin: 10px 0;
-    }
-    .billno {
-      font-size: 13px;
-      font-weight: 700;
-      margin: 0 0 4px;
-    }
-    .meta {
-      font-size: 12px;
-      margin: 0 0 3px;
-    }
-    .head {
-      display: grid;
-      grid-template-columns: 1fr 36px 64px;
-      gap: 4px;
-      font-size: 12px;
-      font-weight: 700;
-      margin-bottom: 8px;
-    }
-    .head .qty, .item .qty { text-align: center; }
-    .head .amt, .item .amt { text-align: right; }
-    .item { margin: 0 0 8px; }
-    .item .row {
-      display: grid;
-      grid-template-columns: 1fr 36px 64px;
-      gap: 4px;
-      align-items: start;
-      font-size: 12px;
-    }
-    .item .name { font-weight: 400; word-break: break-word; }
-    .item .desc {
-      font-size: 10px;
-      color: #444;
-      margin-top: 1px;
-    }
-    .item .unit {
-      font-size: 10px;
-      color: #444;
-      margin-top: 2px;
-    }
-    .totals { margin-top: 2px; }
-    .totals .row {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-      margin: 0 0 6px;
-    }
-    .totals .total {
-      font-size: 16px;
-      font-weight: 700;
-      margin-top: 4px;
-    }
-    .thanks {
-      text-align: center;
-      font-size: 12px;
-      margin: 18px 0 4px;
-    }
-    @media print {
-      body { margin: 0; }
-      .ticket { width: 72mm; }
-    }
-  </style>
+  <style>${thermalCss}</style>
 </head>
 <body>
   <div class="ticket">
     <div class="center">
-      <p class="brand">Good Vibes Cafe</p>
-      <p class="sub">${esc(input.title || 'Table billing')}</p>
-      <p class="place">${esc(input.subtitle || 'Bogadi · Mysuru')}</p>
+      <div class="shop">Good Vibes Cafe</div>
+      <div class="tag">${esc(input.title || 'Table billing')}</div>
+      <div class="meta">${esc(input.subtitle || 'Bogadi · Mysuru')}</div>
     </div>
-    <hr class="rule" />
-    <p class="billno">Bill: ${esc(input.billNumber)}</p>
+    <hr class="line" />
+    <div class="info">Bill: ${esc(input.billNumber)}</div>
     ${meta}
-    <div class="meta">${esc(stamp(input.issuedAt))}</div>
-    <hr class="rule" />
-    <div class="head">
-      <div>Item</div>
-      <div class="qty">Qty</div>
-      <div class="amt">Amt</div>
-    </div>
-    ${linesHtml || '<div class="meta">No items</div>'}
-    <hr class="rule" />
-    <div class="totals">
-      <div class="row total"><span>Total</span><span>${money(input.total)}</span></div>
-      ${input.paidBy ? `<div class="row"><span>Paid by</span><span>${esc(input.paidBy)}</span></div>` : ''}
-    </div>
-    <p class="thanks">${esc(input.footerNote || 'Thank you · Visit again')}</p>
+    <div class="info">${esc(stamp(input.issuedAt))}</div>
+    <hr class="line" />
+    <table>
+      <thead>
+        <tr><th>Item</th><th class="qty">Qty</th><th class="amt">Amt</th></tr>
+      </thead>
+      <tbody>${linesHtml || '<tr><td colspan="3">No items</td></tr>'}</tbody>
+    </table>
+    <hr class="line" />
+    <div class="row total"><span>Total</span><span>${money(input.total)}</span></div>
+    ${input.paidBy ? `<div class="row"><span>Paid by</span><span>${esc(input.paidBy)}</span></div>` : ''}
+    <div class="thanks">${esc(input.footerNote || 'Thank you · Visit again')}</div>
   </div>
   <script>
-    window.addEventListener('load', function () {
-      setTimeout(function () {
-        window.focus();
-        window.print();
-      }, 50);
-    });
+    window.onload = function () {
+      setTimeout(function () { window.focus(); window.print(); }, 150);
+    };
   </script>
 </body>
 </html>`;
 
-  // Blob URL avoids blank about:blank when Brave blocks document.write / noopener popups
-  const blob = new Blob([html], { type: 'text/html' });
-  const url = URL.createObjectURL(blob);
-  const w = window.open(url, '_blank', 'width=420,height=720');
-  if (!w) {
-    URL.revokeObjectURL(url);
-    // Fallback: hidden iframe print (no popup)
-    const iframe = document.createElement('iframe');
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-    document.body.appendChild(iframe);
-    const doc = iframe.contentDocument || iframe.contentWindow.document;
-    doc.open();
-    doc.write(html);
-    doc.close();
-    iframe.contentWindow.focus();
-    iframe.contentWindow.print();
-    setTimeout(() => {
-      iframe.remove();
-    }, 1000);
-    return true;
-  }
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return true;
+  return printThermalHtml(html);
+}
+
+/**
+ * Settled GST bill (POS / Today reprint).
+ * @param {{
+ *   billNo?: string|null,
+ *   saleKind?: string,
+ *   tableNumber?: number|null,
+ *   customerName?: string|null,
+ *   customerPhone?: string|null,
+ *   taxable?: number,
+ *   cgst?: number,
+ *   sgst?: number,
+ *   discountAmount?: number,
+ *   payableTotal?: number,
+ *   paidAt?: string|null,
+ *   shop?: { name?: string, address?: string, gstin?: string },
+ *   payment?: { method?: string, reference?: string|null }|null,
+ *   lines?: Array<{ name: string, description?: string|null, quantity: number, unitPrice: number, lineTotal: number, gstRate?: number }>,
+ * }} bill
+ */
+export function printSettledBill(bill) {
+  const shop = bill.shop || {};
+  const shopName = shop.name || 'Good Vibes Cafe';
+  const address = shop.address || 'Bogadi · Mysuru';
+  const gstin = shop.gstin || '';
+  const typeLabel =
+    bill.saleKind === 'takeaway' || bill.saleKind === 'TAKEAWAY'
+      ? 'Takeaway'
+      : `Dine-in${bill.tableNumber != null ? ` · Table ${bill.tableNumber}` : ''}`;
+
+  const itemsHtml = (bill.lines || [])
+    .map(
+      (item) => `
+      <tr>
+        <td>
+          ${esc(item.name)}
+          <div class="sub">@${esc(money(item.unitPrice))} · GST ${item.gstRate ?? 5}%</div>
+          ${item.description ? `<div class="sub">${esc(item.description)}</div>` : ''}
+        </td>
+        <td class="qty">${esc(String(item.quantity))}</td>
+        <td class="amt">${esc(money(item.lineTotal))}</td>
+      </tr>`,
+    )
+    .join('');
+
+  const discountHtml =
+    Number(bill.discountAmount || 0) > 0
+      ? `<div class="row"><span>Discount</span><span>-${esc(money(bill.discountAmount))}</span></div>`
+      : '';
+
+  const paidMethod = String(bill.payment?.method || '').toUpperCase() || 'COUNTER';
+  const upiId = shop.upiId || '';
+  const paidRef =
+    bill.payment?.reference ||
+    (paidMethod === 'UPI' && upiId ? upiId : '');
+  const paid = paidMethod + (paidRef ? ` · ${paidRef}` : '');
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${esc(bill.billNo || 'Bill')}</title>
+<style>${thermalCss}</style>
+</head>
+<body>
+  <div class="ticket">
+    <div class="center">
+      <div class="shop">${esc(shopName)}</div>
+      <div class="tag">Cafe billing</div>
+      <div class="meta">${esc(address)}</div>
+      ${gstin ? `<div class="meta">GSTIN: ${esc(gstin)}</div>` : ''}
+    </div>
+    <hr class="line" />
+    <div class="info">Bill: ${esc(bill.billNo || '')}</div>
+    <div class="info">${esc(typeLabel)}</div>
+    <div class="info">${esc(stamp(bill.paidAt || new Date()))}</div>
+    ${bill.customerName ? `<div class="info">Customer: ${esc(bill.customerName)}</div>` : ''}
+    ${bill.customerPhone ? `<div class="info">Mobile: +91 ${esc(bill.customerPhone)}</div>` : ''}
+    <hr class="line" />
+    <table>
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="qty">Qty</th>
+          <th class="amt">Amt</th>
+        </tr>
+      </thead>
+      <tbody>${itemsHtml || '<tr><td colspan="3">No items</td></tr>'}</tbody>
+    </table>
+    <hr class="line" />
+    <div class="row"><span>Taxable</span><span>${esc(money(bill.taxable))}</span></div>
+    <div class="row"><span>CGST</span><span>${esc(money(bill.cgst))}</span></div>
+    <div class="row"><span>SGST</span><span>${esc(money(bill.sgst))}</span></div>
+    ${discountHtml}
+    <div class="row total"><span>Total</span><span>${esc(money(bill.payableTotal))}</span></div>
+    <div class="row"><span>Paid by</span><span>${esc(paid)}</span></div>
+    <div class="thanks">Thank you · Visit again</div>
+  </div>
+  <script>
+    window.onload = function () {
+      setTimeout(function () {
+        window.focus();
+        window.print();
+      }, 150);
+    };
+  </script>
+</body>
+</html>`;
+
+  return printThermalHtml(html);
 }
 
 export function printKitchenTicket(order) {
@@ -268,7 +308,7 @@ export function printKitchenTicket(order) {
   });
 }
 
-/** Full dine-in table bill (all rounds on the session). */
+/** Full dine-in table bill preview (pre-settle, no GST breakdown). */
 export function printTableSessionBill(session, { paidBy } = {}) {
   const lines = [];
   (session.orders || [])
@@ -277,18 +317,34 @@ export function printTableSessionBill(session, { paidBy } = {}) {
       (order.items || []).forEach((item) => {
         lines.push({
           name: item.name,
-          description: [
-            order.round ? `Round ${order.round}` : null,
-            item.description || null,
-          ]
+          description: [order.round ? `Round ${order.round}` : null, item.description || null]
             .filter(Boolean)
             .join(' · '),
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           lineTotal: item.lineTotal,
+          gstRate: item.gstRate ?? 5,
         });
       });
     });
+
+  if (session.billNo || session.payableTotal) {
+    return printSettledBill({
+      billNo: session.billNo || session.code,
+      saleKind: session.saleKind || 'dine_in',
+      tableNumber: session.tableNumber,
+      customerName: session.customerName,
+      customerPhone: session.customerPhone,
+      taxable: session.taxable,
+      cgst: session.cgst,
+      sgst: session.sgst,
+      discountAmount: session.discountAmount,
+      payableTotal: session.payableTotal || session.billTotal,
+      paidAt: session.paidAt,
+      payment: session.payment || (paidBy ? { method: paidBy } : null),
+      lines,
+    });
+  }
 
   return printCafeReceipt({
     title: 'Table bill',

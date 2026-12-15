@@ -8,6 +8,7 @@ exports.ensureDineSession = ensureDineSession;
 exports.parseFoodOrderMode = parseFoodOrderMode;
 exports.parseFoodOrderStatus = parseFoodOrderStatus;
 exports.parseTableSessionStatus = parseTableSessionStatus;
+exports.takeawaySessionCode = takeawaySessionCode;
 exports.statusTimestamps = statusTimestamps;
 exports.cafeToday = cafeToday;
 exports.startOfCafeDayUtc = startOfCafeDayUtc;
@@ -59,26 +60,50 @@ function serializeFoodOrder(order) {
             kind: item.kind,
             catalogKey: item.catalogKey,
             meta: item.meta,
+            gstRate: item.gstRate ?? 5,
+            priceIncludesGst: item.priceIncludesGst !== false,
         })),
     };
 }
 function serializeTableSession(session) {
     const activeOrders = session.orders.filter((o) => o.status !== client_1.FoodOrderStatus.CANCELLED);
-    const billTotal = activeOrders.reduce((sum, o) => sum + o.total, 0);
+    const billTotal = session.status === client_1.TableSessionStatus.PAID || session.status === client_1.TableSessionStatus.VOIDED
+        ? session.payableTotal || activeOrders.reduce((sum, o) => sum + o.total, 0)
+        : activeOrders.reduce((sum, o) => sum + o.total, 0);
+    const payment = 'payment' in session ? session.payment : null;
     return {
         id: session.id,
         code: session.code,
         tableNumber: session.tableNumber,
+        saleKind: (session.saleKind || client_1.SaleKind.DINE_IN).toLowerCase(),
         status: session.status.toLowerCase(),
         customerName: session.customerName,
         customerPhone: session.customerPhone,
+        billNo: session.billNo ?? null,
+        discountPercent: session.discountPercent ?? 0,
+        discountAmount: session.discountAmount ?? 0,
+        taxable: session.taxable ?? 0,
+        cgst: session.cgst ?? 0,
+        sgst: session.sgst ?? 0,
+        grossTotal: session.grossTotal ?? 0,
+        payableTotal: session.payableTotal ?? billTotal,
         billTotal,
         roundCount: activeOrders.length,
+        voidedAt: session.voidedAt?.toISOString() ?? null,
+        voidReason: session.voidReason ?? null,
         billRequestedAt: session.billRequestedAt?.toISOString() ?? null,
         paidAt: session.paidAt?.toISOString() ?? null,
         closedAt: session.closedAt?.toISOString() ?? null,
         createdAt: session.createdAt.toISOString(),
         updatedAt: session.updatedAt.toISOString(),
+        payment: payment
+            ? {
+                method: payment.method.toLowerCase(),
+                reference: payment.reference,
+                amount: payment.amount,
+                paidAt: payment.paidAt.toISOString(),
+            }
+            : null,
         orders: session.orders
             .slice()
             .sort((a, b) => (a.round || 0) - (b.round || 0) || a.createdAt.getTime() - b.createdAt.getTime())
@@ -100,10 +125,11 @@ async function ensureDineSession(tx, opts) {
     const existing = await tx.tableSession.findFirst({
         where: {
             tableNumber: opts.tableNumber,
+            saleKind: client_1.SaleKind.DINE_IN,
             status: { in: exports.ACTIVE_SESSION_STATUSES },
         },
         orderBy: { createdAt: 'desc' },
-        include: { orders: { include: { items: true } } },
+        include: { orders: { include: { items: true } }, payment: true },
     });
     if (existing) {
         // New round after bill request re-opens the tab for kitchen
@@ -118,7 +144,7 @@ async function ensureDineSession(tx, opts) {
         return tx.tableSession.update({
             where: { id: existing.id },
             data: patch,
-            include: { orders: { include: { items: true } } },
+            include: { orders: { include: { items: true } }, payment: true },
         });
     }
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -128,11 +154,12 @@ async function ensureDineSession(tx, opts) {
                 data: {
                     code,
                     tableNumber: opts.tableNumber,
+                    saleKind: client_1.SaleKind.DINE_IN,
                     status: client_1.TableSessionStatus.OPEN,
                     customerName: opts.customerName,
                     customerPhone: opts.customerPhone,
                 },
-                include: { orders: { include: { items: true } } },
+                include: { orders: { include: { items: true } }, payment: true },
             });
         }
         catch (err) {
@@ -167,10 +194,21 @@ function parseTableSessionStatus(raw) {
         value === 'BILL_REQUESTED' ||
         value === 'PAID' ||
         value === 'CLOSED' ||
-        value === 'CANCELLED') {
+        value === 'CANCELLED' ||
+        value === 'VOIDED') {
         return value;
     }
     return null;
+}
+function randomSuffix(len = 4) {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < len; i++)
+        suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return suffix;
+}
+function takeawaySessionCode() {
+    return `TW-${randomSuffix(5)}`;
 }
 function statusTimestamps(next, now = new Date()) {
     switch (next) {
@@ -206,6 +244,7 @@ function startOfCafeDayUtc(dateYmd = cafeToday()) {
     return new Date(`${dateYmd}T00:00:00+05:30`);
 }
 exports.sessionInclude = {
+    payment: true,
     orders: {
         include: { items: true },
         orderBy: [{ round: 'asc' }, { createdAt: 'asc' }],

@@ -8,6 +8,8 @@ exports.canAccessMenu = canAccessMenu;
 exports.serializeAdminUser = serializeAdminUser;
 exports.ADMIN_MENU_KEYS = [
     'dashboard',
+    'billing',
+    'today',
     'kitchen',
     'orders',
     'eightysix',
@@ -21,6 +23,8 @@ exports.ADMIN_MENU_KEYS = [
 ];
 exports.ADMIN_MENU_LABELS = {
     dashboard: 'Dashboard',
+    billing: 'Billing',
+    today: 'Today',
     kitchen: 'Kitchen',
     orders: 'Orders',
     eightysix: '86 Board',

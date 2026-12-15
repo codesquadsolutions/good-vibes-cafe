@@ -1,4 +1,10 @@
-import { FoodOrderMode, FoodOrderStatus, Prisma, TableSessionStatus } from '@prisma/client';
+import {
+  FoodOrderMode,
+  FoodOrderStatus,
+  Prisma,
+  SaleKind,
+  TableSessionStatus,
+} from '@prisma/client';
 import { prisma } from './prisma';
 
 export const ACTIVE_KITCHEN_STATUSES: FoodOrderStatus[] = [
@@ -14,10 +20,15 @@ export const ACTIVE_SESSION_STATUSES: TableSessionStatus[] = [
 
 type OrderWithItems = Prisma.FoodOrderGetPayload<{ include: { items: true } }>;
 type SessionWithOrders = Prisma.TableSessionGetPayload<{
-  include: { orders: { include: { items: true } } };
+  include: {
+    orders: { include: { items: true } };
+    payment?: true;
+  };
 }>;
 
-export function serializeFoodOrder(order: OrderWithItems & { session?: { id: string; code: string; status: TableSessionStatus } | null }) {
+export function serializeFoodOrder(
+  order: OrderWithItems & { session?: { id: string; code: string; status: TableSessionStatus } | null },
+) {
   return {
     id: order.id,
     number: order.number,
@@ -54,27 +65,52 @@ export function serializeFoodOrder(order: OrderWithItems & { session?: { id: str
       kind: item.kind,
       catalogKey: item.catalogKey,
       meta: item.meta,
+      gstRate: item.gstRate ?? 5,
+      priceIncludesGst: item.priceIncludesGst !== false,
     })),
   };
 }
 
 export function serializeTableSession(session: SessionWithOrders) {
   const activeOrders = session.orders.filter((o) => o.status !== FoodOrderStatus.CANCELLED);
-  const billTotal = activeOrders.reduce((sum, o) => sum + o.total, 0);
+  const billTotal =
+    session.status === TableSessionStatus.PAID || session.status === TableSessionStatus.VOIDED
+      ? session.payableTotal || activeOrders.reduce((sum, o) => sum + o.total, 0)
+      : activeOrders.reduce((sum, o) => sum + o.total, 0);
+  const payment = 'payment' in session ? session.payment : null;
   return {
     id: session.id,
     code: session.code,
     tableNumber: session.tableNumber,
+    saleKind: (session.saleKind || SaleKind.DINE_IN).toLowerCase(),
     status: session.status.toLowerCase(),
     customerName: session.customerName,
     customerPhone: session.customerPhone,
+    billNo: session.billNo ?? null,
+    discountPercent: session.discountPercent ?? 0,
+    discountAmount: session.discountAmount ?? 0,
+    taxable: session.taxable ?? 0,
+    cgst: session.cgst ?? 0,
+    sgst: session.sgst ?? 0,
+    grossTotal: session.grossTotal ?? 0,
+    payableTotal: session.payableTotal ?? billTotal,
     billTotal,
     roundCount: activeOrders.length,
+    voidedAt: session.voidedAt?.toISOString() ?? null,
+    voidReason: session.voidReason ?? null,
     billRequestedAt: session.billRequestedAt?.toISOString() ?? null,
     paidAt: session.paidAt?.toISOString() ?? null,
     closedAt: session.closedAt?.toISOString() ?? null,
     createdAt: session.createdAt.toISOString(),
     updatedAt: session.updatedAt.toISOString(),
+    payment: payment
+      ? {
+          method: payment.method.toLowerCase(),
+          reference: payment.reference,
+          amount: payment.amount,
+          paidAt: payment.paidAt.toISOString(),
+        }
+      : null,
     orders: session.orders
       .slice()
       .sort((a, b) => (a.round || 0) - (b.round || 0) || a.createdAt.getTime() - b.createdAt.getTime())
@@ -101,10 +137,11 @@ export async function ensureDineSession(
   const existing = await tx.tableSession.findFirst({
     where: {
       tableNumber: opts.tableNumber,
+      saleKind: SaleKind.DINE_IN,
       status: { in: ACTIVE_SESSION_STATUSES },
     },
     orderBy: { createdAt: 'desc' },
-    include: { orders: { include: { items: true } } },
+    include: { orders: { include: { items: true } }, payment: true },
   });
 
   if (existing) {
@@ -120,7 +157,7 @@ export async function ensureDineSession(
     return tx.tableSession.update({
       where: { id: existing.id },
       data: patch,
-      include: { orders: { include: { items: true } } },
+      include: { orders: { include: { items: true } }, payment: true },
     });
   }
 
@@ -131,11 +168,12 @@ export async function ensureDineSession(
         data: {
           code,
           tableNumber: opts.tableNumber,
+          saleKind: SaleKind.DINE_IN,
           status: TableSessionStatus.OPEN,
           customerName: opts.customerName,
           customerPhone: opts.customerPhone,
         },
-        include: { orders: { include: { items: true } } },
+        include: { orders: { include: { items: true } }, payment: true },
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue;
@@ -174,11 +212,23 @@ export function parseTableSessionStatus(raw: string): TableSessionStatus | null 
     value === 'BILL_REQUESTED' ||
     value === 'PAID' ||
     value === 'CLOSED' ||
-    value === 'CANCELLED'
+    value === 'CANCELLED' ||
+    value === 'VOIDED'
   ) {
     return value as TableSessionStatus;
   }
   return null;
+}
+
+function randomSuffix(len = 4) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < len; i++) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return suffix;
+}
+
+export function takeawaySessionCode() {
+  return `TW-${randomSuffix(5)}`;
 }
 
 export function statusTimestamps(
@@ -226,6 +276,7 @@ export function startOfCafeDayUtc(dateYmd = cafeToday()): Date {
 }
 
 export const sessionInclude = {
+  payment: true,
   orders: {
     include: { items: true },
     orderBy: [{ round: 'asc' as const }, { createdAt: 'asc' as const }],

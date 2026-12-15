@@ -171,4 +171,32 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
+  billingShop: () => request('/api/admin/billing/shop'),
+  billingMenu: () => request('/api/admin/billing/menu'),
+  billingOpenTabs: () => request('/api/admin/billing/open-tabs'),
+  billingTakeaway: (data) =>
+    request('/api/admin/billing/takeaway', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  billingSettle: (id, data) =>
+    request(`/api/admin/billing/sessions/${id}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  billingVoid: (id, data) =>
+    request(`/api/admin/billing/sessions/${id}/void`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  billingChangePayment: (id, data) =>
+    request(`/api/admin/billing/sessions/${id}/payment`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  billingToday: (date) => {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return request(`/api/admin/billing/today${q}`);
+  },
+  billingBill: (id) => request(`/api/admin/billing/sessions/${id}/bill`),
 };

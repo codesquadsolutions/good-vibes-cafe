@@ -1,0 +1,572 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Banknote, Copy, IndianRupee, Plus, Search, ShoppingBag, Trash2, X } from 'lucide-react';
+import { adminApi } from './lib/api';
+import { printSettledBill } from './lib/printReceipt';
+
+const DEFAULT_UPI_ID = '9916087397-3@ybl';
+const DEFAULT_UPI_QR = '/upi-qr.jpeg';
+
+function money(n) {
+  return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+}
+
+function calcPreview(lines, discountPercent) {
+  const gross = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+  const discount = Math.round((gross * Math.max(0, Math.min(100, discountPercent || 0))) / 100);
+  const taxableParts = lines.map((l) => {
+    const base = l.quantity * l.unitPrice;
+    const rate = (l.gstRate ?? 5) / 100;
+    const includes = l.priceIncludesGst !== false;
+    if (includes) {
+      const sub = rate > 0 ? base / (1 + rate) : base;
+      return { sub, tax: base - sub, total: base };
+    }
+    const tax = base * rate;
+    return { sub: base, tax, total: base + tax };
+  });
+  const taxable = Math.round(taxableParts.reduce((s, p) => s + p.sub, 0));
+  const tax = Math.round(taxableParts.reduce((s, p) => s + p.tax, 0));
+  return {
+    gross,
+    discount,
+    taxable,
+    cgst: Math.round(tax / 2),
+    sgst: Math.round(tax / 2),
+    payable: Math.max(0, gross - discount),
+  };
+}
+
+const DISCOUNT_PRESETS = [0, 5, 10, 15];
+
+export default function BillingPanel({ onError, settleSessionId = null, onSettled }) {
+  const [mode, setMode] = useState('takeaway');
+  const [categories, setCategories] = useState([]);
+  const [openTabs, setOpenTabs] = useState([]);
+  const [shop, setShop] = useState(null);
+  const [q, setQ] = useState('');
+  const [cart, setCart] = useState([]);
+  const [selectedTabId, setSelectedTabId] = useState(settleSessionId || '');
+  const [discountPercent, setDiscountPercent] = useState(0);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [upiRef, setUpiRef] = useState('');
+  const [showUpiPay, setShowUpiPay] = useState(false);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  const upiId = shop?.upiId || DEFAULT_UPI_ID;
+  const upiQrUrl = shop?.upiQrUrl || DEFAULT_UPI_QR;
+
+  const load = async () => {
+    try {
+      const [menuRes, tabsRes, shopRes] = await Promise.all([
+        adminApi.billingMenu(),
+        adminApi.billingOpenTabs(),
+        adminApi.billingShop(),
+      ]);
+      setCategories(menuRes.categories || []);
+      setOpenTabs(tabsRes.sessions || []);
+      setShop(shopRes.shop || null);
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not load billing');
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (settleSessionId) {
+      setMode('dine_in');
+      setSelectedTabId(settleSessionId);
+    }
+  }, [settleSessionId]);
+
+  const selectedTab = useMemo(
+    () => openTabs.find((s) => s.id === selectedTabId) || null,
+    [openTabs, selectedTabId],
+  );
+
+  useEffect(() => {
+    if (!selectedTab) return;
+    setCustomerName(selectedTab.customerName || '');
+    setCustomerPhone(selectedTab.customerPhone || '');
+    setDiscountPercent(selectedTab.discountPercent || 0);
+  }, [selectedTab?.id]);
+
+  const products = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const rows = [];
+    for (const cat of categories) {
+      for (const item of cat.items || []) {
+        if (!item.price && item.price !== 0) continue;
+        if (
+          needle &&
+          !`${item.name} ${cat.name}`.toLowerCase().includes(needle)
+        ) {
+          continue;
+        }
+        rows.push({ ...item, categoryName: cat.name });
+      }
+    }
+    return rows;
+  }, [categories, q]);
+
+  const dineLines = useMemo(() => {
+    if (!selectedTab) return [];
+    const lines = [];
+    for (const order of selectedTab.orders || []) {
+      if (order.status === 'cancelled') continue;
+      for (const item of order.items || []) {
+        lines.push({
+          key: item.id,
+          name: item.name,
+          description: [order.round ? `Round ${order.round}` : null, item.description]
+            .filter(Boolean)
+            .join(' · '),
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          gstRate: item.gstRate ?? 5,
+          priceIncludesGst: item.priceIncludesGst !== false,
+        });
+      }
+    }
+    return lines;
+  }, [selectedTab]);
+
+  const activeLines = mode === 'takeaway' ? cart : dineLines;
+  const preview = useMemo(
+    () => calcPreview(activeLines, discountPercent),
+    [activeLines, discountPercent],
+  );
+
+  const addToCart = (item) => {
+    setCart((prev) => {
+      const existing = prev.find((l) => l.menuItemId === item.id);
+      if (existing) {
+        return prev.map((l) =>
+          l.menuItemId === item.id ? { ...l, quantity: l.quantity + 1 } : l,
+        );
+      }
+      return [
+        ...prev,
+        {
+          menuItemId: item.id,
+          name: item.name,
+          quantity: 1,
+          unitPrice: item.price,
+          gstRate: item.gstRate ?? 5,
+          priceIncludesGst: item.priceIncludesGst !== false,
+          catalogKey: item.catalogKey,
+        },
+      ];
+    });
+    setNotice('');
+  };
+
+  const setQty = (menuItemId, quantity) => {
+    setCart((prev) =>
+      prev
+        .map((l) => (l.menuItemId === menuItemId ? { ...l, quantity } : l))
+        .filter((l) => l.quantity > 0),
+    );
+  };
+
+  const clearSale = () => {
+    setCart([]);
+    setDiscountPercent(0);
+    setCustomerName('');
+    setCustomerPhone('');
+    setUpiRef('');
+    setSelectedTabId('');
+    setShowUpiPay(false);
+    setCopiedUpi(false);
+    setNotice('');
+  };
+
+  const copyUpiId = async () => {
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 1600);
+    } catch {
+      onError?.('Could not copy UPI ID');
+    }
+  };
+
+  const checkout = async (paymentMethod) => {
+    if (!activeLines.length) {
+      onError?.('Add items or pick an open tab first');
+      return;
+    }
+    if (paymentMethod === 'upi' && !showUpiPay) {
+      setShowUpiPay(true);
+      return;
+    }
+    setBusy(true);
+    setNotice('');
+    try {
+      let result;
+      if (mode === 'takeaway') {
+        result = await adminApi.billingTakeaway({
+          customerName: customerName.trim() || null,
+          customerPhone: customerPhone.trim() || null,
+          discountPercent,
+          paymentMethod,
+          paymentReference: paymentMethod === 'upi' ? upiRef.trim() || upiId : null,
+          items: cart.map((l) => ({
+            menuItemId: l.menuItemId,
+            name: l.name,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            gstRate: l.gstRate,
+            priceIncludesGst: l.priceIncludesGst,
+            catalogKey: l.catalogKey,
+          })),
+        });
+      } else {
+        if (!selectedTabId) {
+          throw new Error('Select an open table tab');
+        }
+        result = await adminApi.billingSettle(selectedTabId, {
+          discountPercent,
+          paymentMethod,
+          paymentReference: paymentMethod === 'upi' ? upiRef.trim() || upiId : null,
+          customerName: customerName.trim() || null,
+          customerPhone: customerPhone.trim() || null,
+        });
+      }
+      const bill = { ...(result.bill || {}), shop: result.bill?.shop || shop };
+      printSettledBill(bill);
+      setNotice(`Bill ${bill.billNo} · ${money(bill.payableTotal)} · ${paymentMethod.toUpperCase()}`);
+      clearSale();
+      await load();
+      onSettled?.(result.session);
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Checkout failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="page-section billing-pos">
+      <div className="stage-top">
+        <div>
+          <p className="label">Billing</p>
+          <h2 style={{ margin: '4px 0 0' }}>Counter POS</h2>
+          <p className="muted" style={{ margin: '6px 0 0' }}>
+            Takeaway walk-up or settle dine-in tabs with Cash / UPI · GST inclusive
+          </p>
+        </div>
+        <div className="billing-mode-toggle" role="tablist" aria-label="Sale mode">
+          <button
+            type="button"
+            className={`btn ${mode === 'takeaway' ? 'btn-dark' : 'btn-outline'}`}
+            onClick={() => {
+              setMode('takeaway');
+              setSelectedTabId('');
+            }}
+          >
+            Takeaway
+          </button>
+          <button
+            type="button"
+            className={`btn ${mode === 'dine_in' ? 'btn-dark' : 'btn-outline'}`}
+            onClick={() => setMode('dine_in')}
+          >
+            Dine-in
+          </button>
+        </div>
+      </div>
+
+      {notice ? <div className="success-box">{notice}</div> : null}
+
+      <div className="billing-grid">
+        <div className="billing-shelf panel">
+          {mode === 'dine_in' ? (
+            <div className="billing-tabs-block">
+              <h3 className="label">Open tabs</h3>
+              {!openTabs.length ? (
+                <div className="empty-state" style={{ padding: 24 }}>
+                  No open table tabs. Guests order via QR, then settle here.
+                </div>
+              ) : (
+                <div className="billing-tabs-list">
+                  {openTabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`billing-tab-chip ${selectedTabId === tab.id ? 'active' : ''}`}
+                      onClick={() => setSelectedTabId(tab.id)}
+                    >
+                      <strong>T{tab.tableNumber}</strong>
+                      <span>{money(tab.billTotal)}</span>
+                      <em>{tab.status === 'bill_requested' ? 'Bill requested' : 'Open'}</em>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="toolbar-row">
+                <label className="billing-search">
+                  <Search size={16} />
+                  <input
+                    type="search"
+                    placeholder="Search menu…"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="billing-product-grid">
+                {products.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="billing-product"
+                    onClick={() => addToCart(item)}
+                  >
+                    <span className="billing-product-name">{item.name}</span>
+                    <span className="billing-product-meta">{item.categoryName}</span>
+                    <strong>{money(item.price)}</strong>
+                    <Plus size={14} className="billing-product-add" />
+                  </button>
+                ))}
+                {!products.length ? (
+                  <div className="empty-state" style={{ gridColumn: '1 / -1' }}>
+                    No priced menu items. Add prices under Menu.
+                  </div>
+                ) : null}
+              </div>
+            </>
+          )}
+        </div>
+
+        <aside className="billing-cart panel">
+          <header className="billing-cart-head">
+            <ShoppingBag size={18} />
+            <div>
+              <strong>{mode === 'takeaway' ? 'Takeaway cart' : 'Tab bill'}</strong>
+              <span className="muted">
+                {activeLines.length} line{activeLines.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            {mode === 'takeaway' && cart.length ? (
+              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setCart([])} title="Clear cart">
+                <Trash2 size={16} />
+              </button>
+            ) : null}
+          </header>
+
+          <ul className="billing-cart-lines">
+            {activeLines.map((line) => (
+              <li key={line.key || line.menuItemId}>
+                <div>
+                  <strong>{line.name}</strong>
+                  {line.description ? <em>{line.description}</em> : null}
+                  <span className="muted">
+                    {money(line.unitPrice)} · GST {line.gstRate ?? 5}%
+                  </span>
+                </div>
+                {mode === 'takeaway' ? (
+                  <div className="billing-qty">
+                    <button type="button" onClick={() => setQty(line.menuItemId, line.quantity - 1)}>
+                      −
+                    </button>
+                    <span>{line.quantity}</span>
+                    <button type="button" onClick={() => setQty(line.menuItemId, line.quantity + 1)}>
+                      +
+                    </button>
+                  </div>
+                ) : (
+                  <span className="billing-qty-static">{line.quantity}×</span>
+                )}
+                <strong>{money(line.quantity * line.unitPrice)}</strong>
+              </li>
+            ))}
+            {!activeLines.length ? (
+              <li className="billing-cart-empty">
+                {mode === 'takeaway' ? 'Tap items to build the cart.' : 'Select an open tab.'}
+              </li>
+            ) : null}
+          </ul>
+
+          <div className="billing-discount">
+            <span className="label">Discount</span>
+            <div className="billing-discount-presets">
+              {DISCOUNT_PRESETS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`btn ${discountPercent === p ? 'btn-dark' : 'btn-outline'}`}
+                  onClick={() => setDiscountPercent(p)}
+                >
+                  {p}%
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-stack billing-guest">
+            <label className="field">
+              <span>Guest name</span>
+              <input
+                className="input"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Optional"
+              />
+            </label>
+            <label className="field">
+              <span>Phone</span>
+              <input
+                className="input"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-digit"
+              />
+            </label>
+          </div>
+
+          <div className="billing-totals">
+            <div>
+              <span>Gross</span>
+              <span>{money(preview.gross)}</span>
+            </div>
+            <div>
+              <span>Taxable</span>
+              <span>{money(preview.taxable)}</span>
+            </div>
+            <div>
+              <span>CGST + SGST</span>
+              <span>{money(preview.cgst + preview.sgst)}</span>
+            </div>
+            {preview.discount > 0 ? (
+              <div>
+                <span>Discount</span>
+                <span>-{money(preview.discount)}</span>
+              </div>
+            ) : null}
+            <div className="billing-payable">
+              <span>Payable</span>
+              <strong>{money(preview.payable)}</strong>
+            </div>
+          </div>
+
+          <div className="billing-pay-actions">
+            <button
+              type="button"
+              className="btn btn-dark"
+              disabled={busy || !activeLines.length}
+              onClick={() => checkout('cash')}
+            >
+              <Banknote size={16} />
+              Cash
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={busy || !activeLines.length}
+              onClick={() => checkout('upi')}
+            >
+              <IndianRupee size={16} />
+              UPI
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {showUpiPay && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="order-modal-scrim"
+              role="presentation"
+              onClick={() => !busy && setShowUpiPay(false)}
+            >
+              <div
+                className="order-modal billing-upi-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="UPI payment"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <header className="order-modal-head">
+                  <div>
+                    <h3>Scan &amp; pay</h3>
+                    <p>PhonePe · THE CAFE GOOD VIBES</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => setShowUpiPay(false)}
+                    disabled={busy}
+                    aria-label="Close"
+                  >
+                    <X size={18} />
+                  </button>
+                </header>
+
+                <div className="billing-upi-body">
+                  <div className="billing-upi-amount">{money(preview.payable)}</div>
+                  <img
+                    className="billing-upi-qr"
+                    src={upiQrUrl}
+                    alt="PhonePe UPI QR for The Cafe Good Vibes"
+                  />
+                  <div className="billing-upi-id-row">
+                    <code>{upiId}</code>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-icon"
+                      onClick={copyUpiId}
+                      title="Copy UPI ID"
+                      aria-label="Copy UPI ID"
+                    >
+                      <Copy size={15} />
+                    </button>
+                  </div>
+                  {copiedUpi ? <p className="billing-upi-copied">UPI ID copied</p> : null}
+                  <label className="field">
+                    <span>Payment reference (optional)</span>
+                    <input
+                      className="input"
+                      value={upiRef}
+                      onChange={(e) => setUpiRef(e.target.value)}
+                      placeholder="Txn note from PhonePe"
+                    />
+                  </label>
+                </div>
+
+                <footer className="billing-upi-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={busy}
+                    onClick={() => setShowUpiPay(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-dark"
+                    disabled={busy}
+                    onClick={() => checkout('upi')}
+                  >
+                    {busy ? 'Saving…' : 'Payment received'}
+                  </button>
+                </footer>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </section>
+  );
+}

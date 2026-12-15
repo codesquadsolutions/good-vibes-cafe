@@ -11,6 +11,7 @@ const prisma_1 = require("../lib/prisma");
 const auth_1 = require("../middleware/auth");
 const adminAccess_1 = require("../lib/adminAccess");
 const foodOrders_1 = require("../lib/foodOrders");
+const billing_1 = __importDefault(require("./billing"));
 const router = (0, express_1.Router)();
 const loginSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
@@ -142,6 +143,9 @@ const createMenuItemSchema = zod_1.z.object({
     active: zod_1.z.boolean().optional().default(true),
     available: zod_1.z.boolean().optional().default(true),
     catalogKey: zod_1.z.string().trim().min(1).max(80).nullable().optional(),
+    gstRate: zod_1.z.coerce.number().min(0).max(40).optional().default(5),
+    priceIncludesGst: zod_1.z.boolean().optional().default(true),
+    hsn: zod_1.z.string().trim().max(16).nullable().optional(),
 });
 const updateMenuItemSchema = zod_1.z.object({
     categoryId: zod_1.z.string().uuid().optional(),
@@ -152,6 +156,9 @@ const updateMenuItemSchema = zod_1.z.object({
     active: zod_1.z.boolean().optional(),
     available: zod_1.z.boolean().optional(),
     catalogKey: zod_1.z.string().trim().min(1).max(80).nullable().optional(),
+    gstRate: zod_1.z.coerce.number().min(0).max(40).optional(),
+    priceIncludesGst: zod_1.z.boolean().optional(),
+    hsn: zod_1.z.string().trim().max(16).nullable().optional(),
 });
 const updateFoodOrderSchema = zod_1.z.object({
     status: zod_1.z
@@ -167,11 +174,13 @@ const updateTableSessionSchema = zod_1.z.object({
         'PAID',
         'CLOSED',
         'CANCELLED',
+        'VOIDED',
         'open',
         'bill_requested',
         'paid',
         'closed',
         'cancelled',
+        'voided',
     ])
         .optional(),
 });
@@ -216,6 +225,7 @@ router.post('/login', async (req, res, next) => {
     }
 });
 router.use(auth_1.adminAuthMiddleware);
+router.use('/billing', billing_1.default);
 router.get('/me', async (req, res, next) => {
     try {
         const admin = await prisma_1.prisma.adminUser.findUnique({ where: { id: req.admin.sub } });
@@ -1154,6 +1164,9 @@ router.post('/menu/items', async (req, res, next) => {
                 active: data.active ?? true,
                 available: data.available ?? true,
                 catalogKey: data.catalogKey ?? null,
+                gstRate: data.gstRate ?? 5,
+                priceIncludesGst: data.priceIncludesGst ?? true,
+                hsn: data.hsn ?? null,
             },
             include: {
                 category: { select: { id: true, name: true, slug: true } },
@@ -1189,6 +1202,9 @@ router.patch('/menu/items/:id', async (req, res, next) => {
                 ...(data.active !== undefined ? { active: data.active } : {}),
                 ...(data.available !== undefined ? { available: data.available } : {}),
                 ...(data.catalogKey !== undefined ? { catalogKey: data.catalogKey } : {}),
+                ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
+                ...(data.priceIncludesGst !== undefined ? { priceIncludesGst: data.priceIncludesGst } : {}),
+                ...(data.hsn !== undefined ? { hsn: data.hsn } : {}),
             },
             include: {
                 category: { select: { id: true, name: true, slug: true } },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, CircleDollarSign, Eye, Printer, ShoppingBag, X } from 'lucide-react';
+import { Ban, Eye, Printer, ShoppingBag, X } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
 
@@ -84,7 +84,7 @@ function ItemsModal({ detail, onClose }) {
   );
 }
 
-export default function OrdersPanel({ onError }) {
+export default function OrdersPanel({ onError, onSettleSession }) {
   const [orders, setOrders] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState(null);
@@ -330,22 +330,20 @@ export default function OrdersPanel({ onError }) {
                   >
                     <Printer size={15} />
                   </button>
-                  {session.status === 'bill_requested' ? (
+                  {session.status === 'bill_requested' || session.status === 'open' ? (
                     <button
                       type="button"
                       className="btn btn-dark"
-                      onClick={() => {
-                        printTableSessionBill(session, { paidBy: 'Counter' });
-                        setSessionStatus(session, 'paid');
-                      }}
+                      onClick={() => onSettleSession?.(session.id)}
                     >
-                      Mark paid
+                      Settle
                     </button>
-                  ) : (
+                  ) : null}
+                  {session.status === 'open' ? (
                     <button type="button" className="btn btn-outline" onClick={() => setSessionStatus(session, 'bill_requested')}>
                       Request bill
                     </button>
-                  )}
+                  ) : null}
                   <button type="button" className="btn btn-ghost" onClick={() => setSessionStatus(session, 'closed')}>
                     Close tab
                   </button>
@@ -450,12 +448,9 @@ export default function OrdersPanel({ onError }) {
                             <button
                               type="button"
                               className="btn btn-dark"
-                              onClick={() => {
-                                printTableSessionBill(row.session, { paidBy: 'Counter' });
-                                setSessionStatus(row.session, 'paid');
-                              }}
+                              onClick={() => onSettleSession?.(row.session.id)}
                             >
-                              Mark paid
+                              Settle
                             </button>
                           ) : null}
                         </div>

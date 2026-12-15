@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Ban,
   Building2,
+  CalendarDays,
   Camera,
   ChefHat,
   ChevronLeft,
@@ -19,6 +20,7 @@ import {
   Play,
   Plus,
   QrCode,
+  Receipt,
   Search,
   ShoppingBag,
   Table2,
@@ -31,15 +33,19 @@ import {
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
 import { downloadTableQr, orderTableNumber } from './lib/tableQr';
+import BillingPanel from './BillingPanel';
 import EightySixPanel from './EightySixPanel';
 import KitchenPanel from './KitchenPanel';
 import OrdersPanel from './OrdersPanel';
+import TodayPanel from './TodayPanel';
 import UsersPanel from './UsersPanel';
 
 const PROFILE_STORAGE_PREFIX = 'gv_admin_profile_';
 
 const ALL_ADMIN_MENUS = [
   'dashboard',
+  'billing',
+  'today',
   'kitchen',
   'orders',
   'eightysix',
@@ -213,6 +219,9 @@ const EMPTY_MENU_ITEM_FORM = {
   note: '',
   sortOrder: 0,
   active: true,
+  gstRate: 5,
+  priceIncludesGst: true,
+  hsn: '',
 };
 
 function formatMenuPrice(price) {
@@ -540,6 +549,7 @@ export default function App() {
   const [admin, setAdmin] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [tab, setTab] = useState('dashboard');
+  const [settleSessionId, setSettleSessionId] = useState(null);
   const [calendarDay, setCalendarDay] = useState('');
 
   const [stats, setStats] = useState(null);
@@ -1168,6 +1178,9 @@ export default function App() {
       note: item.note || '',
       sortOrder: item.sortOrder ?? 0,
       active: item.active !== false,
+      gstRate: item.gstRate ?? 5,
+      priceIncludesGst: item.priceIncludesGst !== false,
+      hsn: item.hsn || '',
     });
     setShowMenuCategoryForm(false);
     setEditingMenuCategoryId(null);
@@ -1191,6 +1204,9 @@ export default function App() {
         note: menuItemForm.note.trim() || null,
         sortOrder: Number(menuItemForm.sortOrder) || 0,
         active: Boolean(menuItemForm.active),
+        gstRate: Number(menuItemForm.gstRate) || 5,
+        priceIncludesGst: Boolean(menuItemForm.priceIncludesGst),
+        hsn: String(menuItemForm.hsn || '').trim() || null,
       };
       if (editingMenuItemId) {
         await adminApi.updateMenuItem(editingMenuItemId, payload);
@@ -1512,11 +1528,44 @@ export default function App() {
                   <span className="dock-link-label">Dashboard</span>
                 </button>
               )}
+              {canAccessMenu(admin, 'billing') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'billing' ? 'active' : ''}`}
+                  style={{ '--i': 1 }}
+                  data-dock
+                  data-tip="Billing"
+                  aria-label="Billing"
+                  aria-current={tab === 'billing' ? 'page' : undefined}
+                  onClick={() => {
+                    setSettleSessionId(null);
+                    goTab('billing');
+                  }}
+                >
+                  <Receipt size={18} />
+                  <span className="dock-link-label">Billing</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'today') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'today' ? 'active' : ''}`}
+                  style={{ '--i': 2 }}
+                  data-dock
+                  data-tip="Today"
+                  aria-label="Today"
+                  aria-current={tab === 'today' ? 'page' : undefined}
+                  onClick={() => goTab('today')}
+                >
+                  <CalendarDays size={18} />
+                  <span className="dock-link-label">Today</span>
+                </button>
+              )}
               {canAccessMenu(admin, 'kitchen') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'kitchen' ? 'active' : ''}`}
-                  style={{ '--i': 1 }}
+                  style={{ '--i': 3 }}
                   data-dock
                   data-tip="Kitchen"
                   aria-label="Kitchen"
@@ -1531,7 +1580,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'orders' ? 'active' : ''}`}
-                  style={{ '--i': 2 }}
+                  style={{ '--i': 4 }}
                   data-dock
                   data-tip="Orders"
                   aria-label="Orders"
@@ -1546,7 +1595,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'eightysix' ? 'active' : ''}`}
-                  style={{ '--i': 3 }}
+                  style={{ '--i': 5 }}
                   data-dock
                   data-tip="86 Board"
                   aria-label="86 Board"
@@ -1561,7 +1610,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
-                  style={{ '--i': 4 }}
+                  style={{ '--i': 6 }}
                   data-dock
                   data-tip="Bookings"
                   aria-label="Bookings"
@@ -1579,7 +1628,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
-                  style={{ '--i': 5 }}
+                  style={{ '--i': 7 }}
                   data-dock
                   data-tip="Spaces"
                   aria-label="Spaces"
@@ -1594,7 +1643,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
-                  style={{ '--i': 6 }}
+                  style={{ '--i': 8 }}
                   data-dock
                   data-tip="Tables"
                   aria-label="Tables"
@@ -1609,7 +1658,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
-                  style={{ '--i': 7 }}
+                  style={{ '--i': 9 }}
                   data-dock
                   data-tip="Menu"
                   aria-label="Menu"
@@ -1628,7 +1677,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                  style={{ '--i': 8 }}
+                  style={{ '--i': 10 }}
                   data-dock
                   data-tip="Offers"
                   aria-label="Offers & Ad ROI"
@@ -1643,7 +1692,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'users' ? 'active' : ''}`}
-                  style={{ '--i': 9 }}
+                  style={{ '--i': 11 }}
                   data-dock
                   data-tip="Users"
                   aria-label="User Management"
@@ -1658,7 +1707,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
-                  style={{ '--i': 10 }}
+                  style={{ '--i': 12 }}
                   data-dock
                   data-tip="Profile"
                   aria-label="Profile"
@@ -1701,12 +1750,30 @@ export default function App() {
         <main className="stage">
           {error && <div className="error-box">{error}</div>}
 
+          {tab === 'billing' && canAccessMenu(admin, 'billing') && (
+            <BillingPanel
+              settleSessionId={settleSessionId}
+              onError={(message) => setError(message)}
+              onSettled={() => setSettleSessionId(null)}
+            />
+          )}
+
+          {tab === 'today' && canAccessMenu(admin, 'today') && (
+            <TodayPanel onError={(message) => setError(message)} />
+          )}
+
           {tab === 'kitchen' && canAccessMenu(admin, 'kitchen') && (
             <KitchenPanel onError={(message) => setError(message)} />
           )}
 
           {tab === 'orders' && canAccessMenu(admin, 'orders') && (
-            <OrdersPanel onError={(message) => setError(message)} />
+            <OrdersPanel
+              onError={(message) => setError(message)}
+              onSettleSession={(sessionId) => {
+                setSettleSessionId(sessionId);
+                goTab('billing');
+              }}
+            />
           )}
 
           {tab === 'eightysix' && canAccessMenu(admin, 'eightysix') && (
@@ -3177,6 +3244,27 @@ export default function App() {
                           onChange={(e) => updateMenuItemField('sortOrder', e.target.value)}
                         />
                       </label>
+                      <label className="field">
+                        <span>GST %</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          max="40"
+                          step="0.1"
+                          value={menuItemForm.gstRate}
+                          onChange={(e) => updateMenuItemField('gstRate', e.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>HSN (optional)</span>
+                        <input
+                          className="input"
+                          placeholder="e.g. 2106"
+                          value={menuItemForm.hsn}
+                          onChange={(e) => updateMenuItemField('hsn', e.target.value)}
+                        />
+                      </label>
                       <label className="field field-span-2">
                         <span>Note</span>
                         <input
@@ -3195,6 +3283,14 @@ export default function App() {
                           onChange={(e) => updateMenuItemField('active', e.target.checked)}
                         />
                         Active on site
+                      </label>
+                      <label className="check-pill">
+                        <input
+                          type="checkbox"
+                          checked={menuItemForm.priceIncludesGst}
+                          onChange={(e) => updateMenuItemField('priceIncludesGst', e.target.checked)}
+                        />
+                        Price includes GST
                       </label>
                     </div>
                     <div className="form-actions">

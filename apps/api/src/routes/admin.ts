@@ -28,6 +28,7 @@ import {
   startOfCafeDayUtc,
   statusTimestamps,
 } from '../lib/foodOrders';
+import billingRouter from './billing';
 
 const router = Router();
 
@@ -184,6 +185,9 @@ const createMenuItemSchema = z.object({
   active: z.boolean().optional().default(true),
   available: z.boolean().optional().default(true),
   catalogKey: z.string().trim().min(1).max(80).nullable().optional(),
+  gstRate: z.coerce.number().min(0).max(40).optional().default(5),
+  priceIncludesGst: z.boolean().optional().default(true),
+  hsn: z.string().trim().max(16).nullable().optional(),
 });
 
 const updateMenuItemSchema = z.object({
@@ -195,6 +199,9 @@ const updateMenuItemSchema = z.object({
   active: z.boolean().optional(),
   available: z.boolean().optional(),
   catalogKey: z.string().trim().min(1).max(80).nullable().optional(),
+  gstRate: z.coerce.number().min(0).max(40).optional(),
+  priceIncludesGst: z.boolean().optional(),
+  hsn: z.string().trim().max(16).nullable().optional(),
 });
 
 const updateFoodOrderSchema = z.object({
@@ -212,11 +219,13 @@ const updateTableSessionSchema = z.object({
       'PAID',
       'CLOSED',
       'CANCELLED',
+      'VOIDED',
       'open',
       'bill_requested',
       'paid',
       'closed',
       'cancelled',
+      'voided',
     ])
     .optional(),
 });
@@ -266,6 +275,7 @@ router.post('/login', async (req, res, next) => {
 });
 
 router.use(adminAuthMiddleware);
+router.use('/billing', billingRouter);
 
 router.get('/me', async (req: AuthedRequest, res, next) => {
   try {
@@ -1287,6 +1297,9 @@ router.post('/menu/items', async (req, res, next) => {
         active: data.active ?? true,
         available: data.available ?? true,
         catalogKey: data.catalogKey ?? null,
+        gstRate: data.gstRate ?? 5,
+        priceIncludesGst: data.priceIncludesGst ?? true,
+        hsn: data.hsn ?? null,
       },
       include: {
         category: { select: { id: true, name: true, slug: true } },
@@ -1324,6 +1337,9 @@ router.patch('/menu/items/:id', async (req, res, next) => {
         ...(data.active !== undefined ? { active: data.active } : {}),
         ...(data.available !== undefined ? { available: data.available } : {}),
         ...(data.catalogKey !== undefined ? { catalogKey: data.catalogKey } : {}),
+        ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
+        ...(data.priceIncludesGst !== undefined ? { priceIncludesGst: data.priceIncludesGst } : {}),
+        ...(data.hsn !== undefined ? { hsn: data.hsn } : {}),
       },
       include: {
         category: { select: { id: true, name: true, slug: true } },

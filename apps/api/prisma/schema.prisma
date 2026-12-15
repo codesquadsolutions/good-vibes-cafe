@@ -147,20 +147,24 @@ model MenuCategory {
 }
 
 model MenuItem {
-  id         String       @id @default(uuid())
-  categoryId String       @map("category_id")
-  category   MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  name       String
-  price      Int?
-  note       String?
-  sortOrder  Int          @default(0) @map("sort_order")
-  active     Boolean      @default(true)
+  id               String       @id @default(uuid())
+  categoryId       String       @map("category_id")
+  category         MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name             String
+  price            Int?
+  note             String?
+  sortOrder        Int          @default(0) @map("sort_order")
+  active           Boolean      @default(true)
   /// false = 86'd / sold out (still on menu, not orderable)
-  available  Boolean      @default(true)
+  available        Boolean      @default(true)
   /// optional key matching booking-app MENU/preset ids (e.g. espresso, margherita)
-  catalogKey String?      @unique @map("catalog_key")
-  createdAt  DateTime     @default(now()) @map("created_at")
-  updatedAt  DateTime     @updatedAt @map("updated_at")
+  catalogKey       String?      @unique @map("catalog_key")
+  /// GST percent (e.g. 5). Prices are typically GST-inclusive MRP.
+  gstRate          Float        @default(5) @map("gst_rate")
+  priceIncludesGst Boolean      @default(true) @map("price_includes_gst")
+  hsn              String?
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
 
   @@index([categoryId, active, sortOrder])
   @@index([available])
@@ -188,25 +192,76 @@ enum TableSessionStatus {
   PAID
   CLOSED
   CANCELLED
+  VOIDED
+}
+
+enum SaleKind {
+  DINE_IN
+  TAKEAWAY
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  CARD
 }
 
 model TableSession {
-  id              String             @id @default(uuid())
-  code            String             @unique
-  tableNumber     Int                @map("table_number")
-  status          TableSessionStatus @default(OPEN)
-  customerName   String?            @map("customer_name")
-  customerPhone   String?            @map("customer_phone")
-  orders          FoodOrder[]
-  billRequestedAt DateTime?          @map("bill_requested_at")
-  paidAt          DateTime?          @map("paid_at")
-  closedAt        DateTime?          @map("closed_at")
-  createdAt       DateTime           @default(now()) @map("created_at")
-  updatedAt       DateTime           @updatedAt @map("updated_at")
+  id               String             @id @default(uuid())
+  code             String             @unique
+  /// Null for takeaway / walk-up counter sales.
+  tableNumber      Int?               @map("table_number")
+  saleKind         SaleKind           @default(DINE_IN) @map("sale_kind")
+  status           TableSessionStatus @default(OPEN)
+  customerName    String?            @map("customer_name")
+  customerPhone    String?            @map("customer_phone")
+  orders           FoodOrder[]
+  payment          Payment?
+  billNo           String?            @unique @map("bill_no")
+  discountPercent  Float              @default(0) @map("discount_percent")
+  discountAmount   Int                @default(0) @map("discount_amount")
+  taxable          Int                @default(0)
+  cgst             Int                @default(0)
+  sgst             Int                @default(0)
+  grossTotal       Int                @default(0) @map("gross_total")
+  payableTotal     Int                @default(0) @map("payable_total")
+  voidedAt         DateTime?          @map("voided_at")
+  voidReason       String?            @map("void_reason")
+  billRequestedAt  DateTime?          @map("bill_requested_at")
+  paidAt           DateTime?          @map("paid_at")
+  closedAt         DateTime?          @map("closed_at")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
 
   @@index([tableNumber, status])
   @@index([status, createdAt])
+  @@index([saleKind, status])
+  @@index([paidAt])
   @@map("table_sessions")
+}
+
+model Payment {
+  id        String        @id @default(uuid())
+  sessionId String        @unique @map("session_id")
+  session   TableSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  method    PaymentMethod
+  reference String?
+  amount    Int
+  paidAt    DateTime      @default(now()) @map("paid_at")
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  @@index([method, paidAt])
+  @@map("payments")
+}
+
+/// Sequential bill numbers → GVC-00001 (prefix from BILL_PREFIX env).
+model BillSequence {
+  id        String   @id @default("default")
+  nextValue Int      @default(1) @map("next_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("bill_sequences")
 }
 
 model FoodOrder {
@@ -239,17 +294,20 @@ model FoodOrder {
 }
 
 model FoodOrderItem {
-  id          String    @id @default(uuid())
-  orderId     String    @map("order_id")
-  order       FoodOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  name        String
-  description String?
-  quantity    Int
-  unitPrice   Int       @map("unit_price")
-  lineTotal   Int       @map("line_total")
-  kind        String    @default("item") // item | pizza
-  catalogKey  String?   @map("catalog_key")
-  meta        Json?
+  id               String    @id @default(uuid())
+  orderId          String    @map("order_id")
+  order            FoodOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  quantity         Int
+  unitPrice        Int       @map("unit_price")
+  lineTotal        Int       @map("line_total")
+  kind             String    @default("item") // item | pizza
+  catalogKey       String?   @map("catalog_key")
+  meta             Json?
+  /// Snapshot at order time so bill GST doesn't drift with menu edits.
+  gstRate          Float     @default(5) @map("gst_rate")
+  priceIncludesGst Boolean   @default(true) @map("price_includes_gst")
 
   @@index([orderId])
   @@map("food_order_items")

@@ -147,8 +147,9 @@ router.post('/orders', async (req, res, next) => {
         const catalogKeys = data.items
             .map((item) => item.catalogKey)
             .filter((key) => Boolean(key));
+        const menuByKey = new Map();
         if (catalogKeys.length) {
-            const [holds, unavailable] = await Promise.all([
+            const [holds, unavailable, menuRows] = await Promise.all([
                 prisma_1.prisma.catalogHold.findMany({
                     where: { key: { in: catalogKeys }, held: true },
                     select: { key: true, name: true },
@@ -157,7 +158,20 @@ router.post('/orders', async (req, res, next) => {
                     where: { catalogKey: { in: catalogKeys }, available: false },
                     select: { catalogKey: true, name: true },
                 }),
+                prisma_1.prisma.menuItem.findMany({
+                    where: { catalogKey: { in: catalogKeys } },
+                    select: { catalogKey: true, name: true, gstRate: true, priceIncludesGst: true },
+                }),
             ]);
+            for (const row of menuRows) {
+                if (row.catalogKey) {
+                    menuByKey.set(row.catalogKey, {
+                        gstRate: row.gstRate,
+                        priceIncludesGst: row.priceIncludesGst,
+                        name: row.name,
+                    });
+                }
+            }
             const blocked = [...holds, ...unavailable.map((u) => ({ key: u.catalogKey, name: u.name }))];
             if (blocked.length) {
                 return res.status(409).json({
@@ -195,16 +209,21 @@ router.post('/orders', async (req, res, next) => {
                     sessionId,
                     round,
                     items: {
-                        create: data.items.map((item) => ({
-                            name: item.name,
-                            description: item.description ?? null,
-                            quantity: item.quantity,
-                            unitPrice: item.unitPrice,
-                            lineTotal: item.quantity * item.unitPrice,
-                            kind: item.kind,
-                            catalogKey: item.catalogKey ?? null,
-                            meta: item.meta ?? undefined,
-                        })),
+                        create: data.items.map((item) => {
+                            const menu = item.catalogKey ? menuByKey.get(item.catalogKey) : null;
+                            return {
+                                name: item.name,
+                                description: item.description ?? null,
+                                quantity: item.quantity,
+                                unitPrice: item.unitPrice,
+                                lineTotal: item.quantity * item.unitPrice,
+                                kind: item.kind,
+                                catalogKey: item.catalogKey ?? null,
+                                meta: item.meta ?? undefined,
+                                gstRate: menu?.gstRate ?? 5,
+                                priceIncludesGst: menu?.priceIncludesGst ?? true,
+                            };
+                        }),
                     },
                 },
                 include: {
