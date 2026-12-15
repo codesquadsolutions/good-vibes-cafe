@@ -5198,6 +5198,18 @@ button.kpi-chip:active {
 .billing-cart-head > div {
   display: grid;
   flex: 1;
+  min-width: 0;
+}
+
+.billing-discount-select {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.billing-discount-select .select {
+  min-width: 5.5rem;
+  padding: 0.4rem 0.55rem;
+  font-size: 0.85rem;
 }
 
 .billing-cart-lines {
@@ -5256,23 +5268,6 @@ button.kpi-chip:active {
 
 .billing-qty-static {
   font-weight: 650;
-}
-
-.billing-discount {
-  margin-top: 0.85rem;
-  display: grid;
-  gap: 0.45rem;
-}
-
-.billing-discount-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.billing-discount-presets .btn {
-  min-width: 3rem;
-  padding-inline: 0.7rem;
 }
 
 .billing-guest {

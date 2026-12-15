@@ -358,6 +358,21 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                 {activeLines.length} line{activeLines.length === 1 ? '' : 's'}
               </span>
             </div>
+            <label className="billing-discount-select">
+              <span className="sr-only">Discount</span>
+              <select
+                className="select"
+                value={discountPercent}
+                onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                aria-label="Discount"
+              >
+                {DISCOUNT_PRESETS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}% off
+                  </option>
+                ))}
+              </select>
+            </label>
             {mode === 'takeaway' && cart.length ? (
               <button type="button" className="btn btn-ghost btn-icon" onClick={() => setCart([])} title="Clear cart">
                 <Trash2 size={16} />
@@ -397,22 +412,6 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               </li>
             ) : null}
           </ul>
-
-          <div className="billing-discount">
-            <span className="label">Discount</span>
-            <div className="billing-discount-presets">
-              {DISCOUNT_PRESETS.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={`btn ${discountPercent === p ? 'btn-dark' : 'btn-outline'}`}
-                  onClick={() => setDiscountPercent(p)}
-                >
-                  {p}%
-                </button>
-              ))}
-            </div>
-          </div>
 
           <div className="form-stack billing-guest">
             <label className="field">
