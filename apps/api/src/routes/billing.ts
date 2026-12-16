@@ -73,11 +73,53 @@ const changePaymentSchema = z.object({
   paymentReference: z.string().trim().max(80).optional().nullable(),
 });
 
-const openTabSchema = z.object({
-  tableNumber: z.coerce.number().int().min(1).max(99),
-  customerName: z.string().trim().max(80).optional().nullable(),
-  customerPhone: phoneSchema,
+const openTabSchema = z
+  .object({
+    tableId: z.string().uuid().optional(),
+    tableNumber: z.coerce.number().int().min(1).max(99).optional(),
+    customerName: z.string().trim().max(80).optional().nullable(),
+    customerPhone: phoneSchema,
+    coverCount: z.coerce.number().int().min(0).max(50).optional().nullable(),
+  })
+  .refine((d) => Boolean(d.tableId || d.tableNumber), {
+    message: 'Choose a table',
+  });
+
+const mergeSessionsSchema = z.object({
+  sourceSessionId: z.string().uuid(),
+  targetSessionId: z.string().uuid(),
 });
+
+const cancelSessionSchema = z.object({
+  reason: z.string().trim().min(2).max(200).optional().default('Freed from floor map'),
+});
+
+async function nextFreeOrderNumber(tx: Prisma.TransactionClient): Promise<number> {
+  const [tables, sessions] = await Promise.all([
+    tx.cafeTable.findMany({
+      where: { orderNumber: { not: null } },
+      select: { orderNumber: true },
+    }),
+    tx.tableSession.findMany({
+      where: {
+        status: { in: ACTIVE_SESSION_STATUSES },
+        tableNumber: { not: null },
+      },
+      select: { tableNumber: true },
+    }),
+  ]);
+  const used = new Set<number>();
+  for (const row of tables) {
+    if (row.orderNumber != null) used.add(row.orderNumber);
+  }
+  for (const row of sessions) {
+    if (row.tableNumber != null) used.add(row.tableNumber);
+  }
+  for (let n = 1; n <= 99; n++) {
+    if (!used.has(n)) return n;
+  }
+  throw new Error('No free floor table numbers left (1–99)');
+}
 
 const addItemsSchema = z.object({
   items: z.array(cartLineSchema).min(1).max(40),
@@ -169,26 +211,97 @@ router.get('/open-tabs', async (_req, res, next) => {
   }
 });
 
+/** Live floor map: active tables + open dine-in sessions by orderNumber. */
+router.get('/floor', async (_req, res, next) => {
+  try {
+    const [tables, sessions] = await Promise.all([
+      prisma.cafeTable.findMany({
+        where: { active: true },
+        include: { space: true },
+        orderBy: [
+          { space: { sortOrder: 'asc' } },
+          { sortOrder: 'asc' },
+          { orderNumber: 'asc' },
+          { label: 'asc' },
+        ],
+      }),
+      prisma.tableSession.findMany({
+        where: {
+          status: { in: ACTIVE_SESSION_STATUSES },
+          saleKind: SaleKind.DINE_IN,
+          tableNumber: { not: null },
+        },
+        include: billingSessionInclude,
+      }),
+    ]);
+
+    const byTable = new Map(
+      sessions
+        .filter((s) => s.tableNumber != null)
+        .map((s) => [s.tableNumber as number, s]),
+    );
+
+    res.json({
+      tables: tables.map((t) => {
+        const session =
+          t.orderNumber != null ? byTable.get(t.orderNumber) || null : null;
+        return {
+          id: t.id,
+          label: t.label,
+          orderNumber: t.orderNumber,
+          seats: t.seats,
+          spaceId: t.spaceId,
+          space: t.space?.name ?? null,
+          status: session
+            ? session.status === TableSessionStatus.BILL_REQUESTED
+              ? 'bill_requested'
+              : 'occupied'
+            : 'free',
+          session: session ? serializeTableSession(session) : null,
+        };
+      }),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/open-tab', async (req, res, next) => {
   try {
     const data = openTabSchema.parse(req.body);
-    const table = await prisma.cafeTable.findFirst({
-      where: {
-        active: true,
-        orderNumber: data.tableNumber,
-      },
-    });
+
+    const table = data.tableId
+      ? await prisma.cafeTable.findFirst({
+          where: { id: data.tableId, active: true },
+        })
+      : await prisma.cafeTable.findFirst({
+          where: { active: true, orderNumber: data.tableNumber! },
+        });
+
     if (!table) {
-      return res.status(404).json({
-        error: `No active floor table with order number ${data.tableNumber}`,
-      });
+      return res.status(404).json({ error: 'Table not found or inactive' });
     }
 
     const session = await prisma.$transaction(async (tx) => {
+      let tableNumber = table.orderNumber;
+      if (tableNumber == null) {
+        tableNumber = await nextFreeOrderNumber(tx);
+        await tx.cafeTable.update({
+          where: { id: table.id },
+          data: { orderNumber: tableNumber },
+        });
+      }
+
+      const coverCount =
+        data.coverCount != null && data.coverCount > 0
+          ? data.coverCount
+          : table.seats || 1;
+
       const opened = await ensureDineSession(tx, {
-        tableNumber: data.tableNumber,
+        tableNumber,
         customerName: data.customerName?.trim() || 'Guest',
         customerPhone: data.customerPhone || '0000000000',
+        coverCount,
       });
       return tx.tableSession.findUniqueOrThrow({
         where: { id: opened.id },
@@ -197,6 +310,125 @@ router.post('/open-tab', async (req, res, next) => {
     });
 
     res.status(201).json({ session: serializeTableSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Cancel / free an open dine-in tab from the floor map. */
+router.post('/sessions/:id/cancel', async (req, res, next) => {
+  try {
+    const data = cancelSessionSchema.parse(req.body || {});
+    const existing = await prisma.tableSession.findUnique({
+      where: { id: req.params.id },
+      include: billingSessionInclude,
+    });
+    if (!existing) return res.status(404).json({ error: 'Session not found' });
+    if (
+      existing.status !== TableSessionStatus.OPEN &&
+      existing.status !== TableSessionStatus.BILL_REQUESTED
+    ) {
+      return res.status(409).json({ error: 'Only open tabs can be freed from the floor' });
+    }
+
+    const now = new Date();
+    const session = await prisma.$transaction(async (tx) => {
+      await tx.foodOrder.updateMany({
+        where: {
+          sessionId: existing.id,
+          status: {
+            in: [
+              FoodOrderStatus.SENT,
+              FoodOrderStatus.PREPARING,
+              FoodOrderStatus.READY,
+            ],
+          },
+        },
+        data: {
+          status: FoodOrderStatus.CANCELLED,
+          cancelledAt: now,
+        },
+      });
+
+      return tx.tableSession.update({
+        where: { id: existing.id },
+        data: {
+          status: TableSessionStatus.CANCELLED,
+          closedAt: now,
+          voidReason: data.reason,
+        },
+        include: billingSessionInclude,
+      });
+    });
+
+    res.json({ session: serializeTableSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Merge source open tab into target so guests pay one bill. */
+router.post('/sessions/merge', async (req, res, next) => {
+  try {
+    const body = mergeSessionsSchema.parse(req.body);
+    if (body.sourceSessionId === body.targetSessionId) {
+      return res.status(400).json({ error: 'Pick two different open tabs' });
+    }
+
+    const [source, target] = await Promise.all([
+      prisma.tableSession.findUnique({
+        where: { id: body.sourceSessionId },
+        include: { orders: { include: { items: true } } },
+      }),
+      prisma.tableSession.findUnique({
+        where: { id: body.targetSessionId },
+        include: billingSessionInclude,
+      }),
+    ]);
+
+    if (!source || !target) {
+      return res.status(404).json({ error: 'Session not found' });
+    }
+    if (
+      !ACTIVE_SESSION_STATUSES.includes(source.status) ||
+      !ACTIVE_SESSION_STATUSES.includes(target.status)
+    ) {
+      return res.status(400).json({ error: 'Both sessions must be open' });
+    }
+    if (source.saleKind !== SaleKind.DINE_IN || target.saleKind !== SaleKind.DINE_IN) {
+      return res.status(400).json({ error: 'Only dine-in tabs can be merged' });
+    }
+
+    const merged = await prisma.$transaction(async (tx) => {
+      await tx.foodOrder.updateMany({
+        where: { sessionId: source.id },
+        data: {
+          sessionId: target.id,
+          tableNumber: target.tableNumber,
+        },
+      });
+
+      await tx.tableSession.update({
+        where: { id: source.id },
+        data: {
+          status: TableSessionStatus.CANCELLED,
+          closedAt: new Date(),
+          voidReason: `Merged into ${target.code}`,
+        },
+      });
+
+      return tx.tableSession.update({
+        where: { id: target.id },
+        data: {
+          status: TableSessionStatus.OPEN,
+          billRequestedAt: null,
+          coverCount: Math.max(target.coverCount || 0, source.coverCount || 0),
+        },
+        include: billingSessionInclude,
+      });
+    });
+
+    res.json({ session: serializeTableSession(merged) });
   } catch (err) {
     next(err);
   }

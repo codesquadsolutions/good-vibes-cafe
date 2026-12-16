@@ -12,6 +12,7 @@ import {
   Clock3,
   Eye,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   MessageCircle,
@@ -35,6 +36,7 @@ import { adminApi, getToken, setToken } from './lib/api';
 import { downloadTableQr, orderTableNumber } from './lib/tableQr';
 import BillingPanel from './BillingPanel';
 import EightySixPanel from './EightySixPanel';
+import FloorPanel from './FloorPanel';
 import KitchenPanel from './KitchenPanel';
 import OrdersPanel from './OrdersPanel';
 import TodayPanel from './TodayPanel';
@@ -44,6 +46,7 @@ const PROFILE_STORAGE_PREFIX = 'gv_admin_profile_';
 
 const ALL_ADMIN_MENUS = [
   'dashboard',
+  'floor',
   'billing',
   'today',
   'kitchen',
@@ -1528,11 +1531,26 @@ export default function App() {
                   <span className="dock-link-label">Dashboard</span>
                 </button>
               )}
+              {canAccessMenu(admin, 'floor') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'floor' ? 'active' : ''}`}
+                  style={{ '--i': 1 }}
+                  data-dock
+                  data-tip="Floor"
+                  aria-label="Floor"
+                  aria-current={tab === 'floor' ? 'page' : undefined}
+                  onClick={() => goTab('floor')}
+                >
+                  <LayoutGrid size={18} />
+                  <span className="dock-link-label">Floor</span>
+                </button>
+              )}
               {canAccessMenu(admin, 'billing') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'billing' ? 'active' : ''}`}
-                  style={{ '--i': 1 }}
+                  style={{ '--i': 2 }}
                   data-dock
                   data-tip="Billing"
                   aria-label="Billing"
@@ -1550,7 +1568,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'today' ? 'active' : ''}`}
-                  style={{ '--i': 2 }}
+                  style={{ '--i': 3 }}
                   data-dock
                   data-tip="Today"
                   aria-label="Today"
@@ -1565,7 +1583,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'kitchen' ? 'active' : ''}`}
-                  style={{ '--i': 3 }}
+                  style={{ '--i': 4 }}
                   data-dock
                   data-tip="Kitchen"
                   aria-label="Kitchen"
@@ -1580,7 +1598,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'orders' ? 'active' : ''}`}
-                  style={{ '--i': 4 }}
+                  style={{ '--i': 5 }}
                   data-dock
                   data-tip="Orders"
                   aria-label="Orders"
@@ -1595,7 +1613,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'eightysix' ? 'active' : ''}`}
-                  style={{ '--i': 5 }}
+                  style={{ '--i': 6 }}
                   data-dock
                   data-tip="86 Board"
                   aria-label="86 Board"
@@ -1610,7 +1628,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'bookings' ? 'active' : ''}`}
-                  style={{ '--i': 6 }}
+                  style={{ '--i': 7 }}
                   data-dock
                   data-tip="Bookings"
                   aria-label="Bookings"
@@ -1628,7 +1646,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
-                  style={{ '--i': 7 }}
+                  style={{ '--i': 8 }}
                   data-dock
                   data-tip="Spaces"
                   aria-label="Spaces"
@@ -1643,7 +1661,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
-                  style={{ '--i': 8 }}
+                  style={{ '--i': 9 }}
                   data-dock
                   data-tip="Tables"
                   aria-label="Tables"
@@ -1658,7 +1676,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
-                  style={{ '--i': 9 }}
+                  style={{ '--i': 10 }}
                   data-dock
                   data-tip="Menu"
                   aria-label="Menu"
@@ -1677,7 +1695,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                  style={{ '--i': 10 }}
+                  style={{ '--i': 11 }}
                   data-dock
                   data-tip="Offers"
                   aria-label="Offers & Ad ROI"
@@ -1692,7 +1710,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'users' ? 'active' : ''}`}
-                  style={{ '--i': 11 }}
+                  style={{ '--i': 12 }}
                   data-dock
                   data-tip="Users"
                   aria-label="User Management"
@@ -1707,7 +1725,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
-                  style={{ '--i': 12 }}
+                  style={{ '--i': 13 }}
                   data-dock
                   data-tip="Profile"
                   aria-label="Profile"
@@ -1749,6 +1767,16 @@ export default function App() {
 
         <main className="stage">
           {error && <div className="error-box">{error}</div>}
+
+          {tab === 'floor' && canAccessMenu(admin, 'floor') && (
+            <FloorPanel
+              onError={(message) => setError(message)}
+              onOpenBilling={(session) => {
+                setSettleSessionId(session?.id || null);
+                goTab('billing');
+              }}
+            />
+          )}
 
           {tab === 'billing' && canAccessMenu(admin, 'billing') && (
             <BillingPanel
@@ -1826,13 +1854,20 @@ export default function App() {
                       <button
                         type="button"
                         className="btn btn-light"
+                        onClick={() => goTab('floor')}
+                      >
+                        Open floor <ArrowUpRight size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost-light"
                         onClick={() => {
                           setStatusFilter('ALL');
                           setDateFilter('');
                           setTab('bookings');
                         }}
                       >
-                        View bookings <ArrowUpRight size={15} />
+                        View bookings
                       </button>
                       <button
                         type="button"
@@ -1951,7 +1986,7 @@ export default function App() {
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 0 }}
-                  onClick={() => goTab('orders')}
+                  onClick={() => goTab('floor')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">
@@ -2018,7 +2053,7 @@ export default function App() {
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 3 }}
-                  onClick={() => goTab('orders')}
+                  onClick={() => goTab('floor')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">

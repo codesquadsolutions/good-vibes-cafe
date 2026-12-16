@@ -86,6 +86,7 @@ export function serializeTableSession(session: SessionWithOrders) {
     status: session.status.toLowerCase(),
     customerName: session.customerName,
     customerPhone: session.customerPhone,
+    coverCount: session.coverCount ?? 0,
     billNo: session.billNo ?? null,
     discountPercent: session.discountPercent ?? 0,
     discountAmount: session.discountAmount ?? 0,
@@ -132,7 +133,12 @@ function sessionCode(tableNumber: number) {
 
 export async function ensureDineSession(
   tx: Prisma.TransactionClient,
-  opts: { tableNumber: number; customerName: string; customerPhone: string },
+  opts: {
+    tableNumber: number;
+    customerName: string;
+    customerPhone: string;
+    coverCount?: number | null;
+  },
 ) {
   const existing = await tx.tableSession.findFirst({
     where: {
@@ -150,6 +156,9 @@ export async function ensureDineSession(
       customerName: opts.customerName,
       customerPhone: opts.customerPhone,
     };
+    if (opts.coverCount != null && opts.coverCount > 0) {
+      patch.coverCount = opts.coverCount;
+    }
     if (existing.status === TableSessionStatus.BILL_REQUESTED) {
       patch.status = TableSessionStatus.OPEN;
       patch.billRequestedAt = null;
@@ -172,6 +181,7 @@ export async function ensureDineSession(
           status: TableSessionStatus.OPEN,
           customerName: opts.customerName,
           customerPhone: opts.customerPhone,
+          coverCount: opts.coverCount && opts.coverCount > 0 ? opts.coverCount : 0,
         },
         include: { orders: { include: { items: true } }, payment: true },
       });

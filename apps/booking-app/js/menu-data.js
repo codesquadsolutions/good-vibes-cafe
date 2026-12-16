@@ -31,7 +31,7 @@ window.PIZZA = {
     { id: 'tomato',     name: 'Tomato',     price: 30 }
   ],
   maxPerTopping: 3,
-  // Ready-made pizzas: they open in the builder with toppings pre-selected.
+  // Ready-made pizzas: listed on the menu and quick-added; only "Build your pizza" opens the builder.
   presets: [
     { id: 'margherita', name: 'Margherita',  emoji: '\uD83C\uDF45', desc: 'Mozzarella, basil, tomato', size: 'M', toppings: { mozzarella: 1, basil: 1, tomato: 1 }, pairsWith: ['lemonade', 'brownie'] },
     { id: 'garden',     name: 'Garden Fresh', emoji: '\uD83E\uDD6C', desc: 'Mushroom, peppers, red onion, olives', size: 'M', toppings: { mozzarella: 1, mushroom: 1, peppers: 1, onion: 1, olives: 1 }, pairsWith: ['mojito', 'lemonade'] },

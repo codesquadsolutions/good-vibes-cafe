@@ -48,11 +48,45 @@ const changePaymentSchema = zod_1.z.object({
     paymentMethod: zod_1.z.enum(['cash', 'upi', 'card', 'CASH', 'UPI', 'CARD']),
     paymentReference: zod_1.z.string().trim().max(80).optional().nullable(),
 });
-const openTabSchema = zod_1.z.object({
-    tableNumber: zod_1.z.coerce.number().int().min(1).max(99),
+const openTabSchema = zod_1.z
+    .object({
+    tableId: zod_1.z.string().uuid().optional(),
+    tableNumber: zod_1.z.coerce.number().int().min(1).max(99).optional(),
     customerName: zod_1.z.string().trim().max(80).optional().nullable(),
     customerPhone: phoneSchema,
+})
+    .refine((d) => Boolean(d.tableId || d.tableNumber), {
+    message: 'Choose a table',
 });
+async function nextFreeOrderNumber(tx) {
+    const [tables, sessions] = await Promise.all([
+        tx.cafeTable.findMany({
+            where: { orderNumber: { not: null } },
+            select: { orderNumber: true },
+        }),
+        tx.tableSession.findMany({
+            where: {
+                status: { in: foodOrders_1.ACTIVE_SESSION_STATUSES },
+                tableNumber: { not: null },
+            },
+            select: { tableNumber: true },
+        }),
+    ]);
+    const used = new Set();
+    for (const row of tables) {
+        if (row.orderNumber != null)
+            used.add(row.orderNumber);
+    }
+    for (const row of sessions) {
+        if (row.tableNumber != null)
+            used.add(row.tableNumber);
+    }
+    for (let n = 1; n <= 99; n++) {
+        if (!used.has(n))
+            return n;
+    }
+    throw new Error('No free floor table numbers left (1–99)');
+}
 const addItemsSchema = zod_1.z.object({
     items: zod_1.z.array(cartLineSchema).min(1).max(40),
     customerName: zod_1.z.string().trim().max(80).optional().nullable(),
@@ -143,20 +177,27 @@ router.get('/open-tabs', async (_req, res, next) => {
 router.post('/open-tab', async (req, res, next) => {
     try {
         const data = openTabSchema.parse(req.body);
-        const table = await prisma_1.prisma.cafeTable.findFirst({
-            where: {
-                active: true,
-                orderNumber: data.tableNumber,
-            },
-        });
-        if (!table) {
-            return res.status(404).json({
-                error: `No active floor table with order number ${data.tableNumber}`,
+        const table = data.tableId
+            ? await prisma_1.prisma.cafeTable.findFirst({
+                where: { id: data.tableId, active: true },
+            })
+            : await prisma_1.prisma.cafeTable.findFirst({
+                where: { active: true, orderNumber: data.tableNumber },
             });
+        if (!table) {
+            return res.status(404).json({ error: 'Table not found or inactive' });
         }
         const session = await prisma_1.prisma.$transaction(async (tx) => {
+            let tableNumber = table.orderNumber;
+            if (tableNumber == null) {
+                tableNumber = await nextFreeOrderNumber(tx);
+                await tx.cafeTable.update({
+                    where: { id: table.id },
+                    data: { orderNumber: tableNumber },
+                });
+            }
             const opened = await (0, foodOrders_1.ensureDineSession)(tx, {
-                tableNumber: data.tableNumber,
+                tableNumber,
                 customerName: data.customerName?.trim() || 'Guest',
                 customerPhone: data.customerPhone || '0000000000',
             });

@@ -174,6 +174,7 @@ export const adminApi = {
   billingShop: () => request('/api/admin/billing/shop'),
   billingMenu: () => request('/api/admin/billing/menu'),
   billingOpenTabs: () => request('/api/admin/billing/open-tabs'),
+  billingFloor: () => request('/api/admin/billing/floor'),
   billingOpenTab: (data) =>
     request('/api/admin/billing/open-tab', {
       method: 'POST',
@@ -191,6 +192,16 @@ export const adminApi = {
     }),
   billingSettle: (id, data) =>
     request(`/api/admin/billing/sessions/${id}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  billingCancelSession: (id, data) =>
+    request(`/api/admin/billing/sessions/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(data || {}),
+    }),
+  billingMergeSessions: (data) =>
+    request('/api/admin/billing/sessions/merge', {
       method: 'POST',
       body: JSON.stringify(data),
     }),

@@ -162,10 +162,8 @@ h1.title, .title {
 
 .item {
   display: flex; gap: 14px; align-items: center; padding: 12px; margin-bottom: 10px;
-  background: var(--card); border: 1px solid var(--line); border-radius: 18px; transition: transform .1s, border-color .15s;
-  cursor: pointer;
+  background: var(--card); border: 1px solid var(--line); border-radius: 18px; transition: border-color .15s;
 }
-.item:active { transform: scale(.985); }
 .item .em {
   width: 58px; height: 58px; flex: none; border-radius: 16px; display: grid; place-items: center; font-size: 30px;
   background: radial-gradient(circle at 30% 25%, #2b4272, #182846);
@@ -190,6 +188,13 @@ h1.title, .title {
 .add-btn:active { transform: scale(.88); }
 .add-btn svg { width: 18px; height: 18px; }
 .add-btn.in { background: var(--card2); box-shadow: none; font-weight: 800; font-size: 13px; }
+.item-stepper {
+  flex: none; height: 38px; border-radius: 12px; background: var(--card2);
+  border-color: var(--line);
+}
+.item-stepper button { width: 34px; color: var(--text); }
+.item-stepper button:active { background: rgba(255, 255, 255, .06); }
+.item-stepper span { min-width: 20px; font-size: 14px; }
 .empty { text-align: center; color: var(--mute); padding: 40px 20px; font-size: 14px; }
 .empty .big { font-size: 42px; margin-bottom: 6px; }
 

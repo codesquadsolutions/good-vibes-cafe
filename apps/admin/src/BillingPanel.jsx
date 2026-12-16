@@ -48,7 +48,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [q, setQ] = useState('');
   const [cart, setCart] = useState([]);
   const [selectedTabId, setSelectedTabId] = useState(settleSessionId || '');
-  const [newTableNumber, setNewTableNumber] = useState('');
+  const [newTableId, setNewTableId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -152,10 +152,18 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   const freeTables = useMemo(() => {
     return (tables || [])
-      .filter((t) => t.active !== false && t.orderNumber != null)
-      .filter((t) => !occupiedTableNumbers.has(Number(t.orderNumber)))
+      .filter((t) => t.active !== false)
+      .filter((t) => {
+        if (t.orderNumber == null) return true;
+        return !occupiedTableNumbers.has(Number(t.orderNumber));
+      })
       .slice()
-      .sort((a, b) => Number(a.orderNumber) - Number(b.orderNumber));
+      .sort((a, b) => {
+        const an = a.orderNumber == null ? 999 : Number(a.orderNumber);
+        const bn = b.orderNumber == null ? 999 : Number(b.orderNumber);
+        if (an !== bn) return an - bn;
+        return String(a.label || '').localeCompare(String(b.label || ''));
+      });
   }, [tables, occupiedTableNumbers]);
 
   const activeLines = mode === 'takeaway' ? cart : dineLines;
@@ -194,8 +202,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   };
 
   const openTableTab = async () => {
-    const tableNumber = Number(newTableNumber);
-    if (!Number.isInteger(tableNumber) || tableNumber < 1) {
+    if (!newTableId) {
       onError?.('Choose a table');
       return;
     }
@@ -203,14 +210,14 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setNotice('');
     try {
       const res = await adminApi.billingOpenTab({
-        tableNumber,
+        tableId: newTableId,
         customerName: customerName.trim() || null,
         customerPhone: customerPhone.trim() || null,
       });
-      setNewTableNumber('');
+      setNewTableId('');
       setSelectedTabId(res.session.id);
       setCart([]);
-      setNotice(`Table ${tableNumber} opened`);
+      setNotice(`Table ${res.session.tableNumber} opened`);
       await load();
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not open tab');
@@ -274,7 +281,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setCustomerPhone('');
     setUpiRef('');
     setSelectedTabId('');
-    setNewTableNumber('');
+    setNewTableId('');
     setShowUpiPay(false);
     setCopiedUpi(false);
     setNotice('');
@@ -387,14 +394,14 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                   <span>Open table</span>
                   <select
                     className="select"
-                    value={newTableNumber}
-                    onChange={(e) => setNewTableNumber(e.target.value)}
+                    value={newTableId}
+                    onChange={(e) => setNewTableId(e.target.value)}
                   >
                     <option value="">Choose table…</option>
                     {freeTables.map((t) => (
-                      <option key={t.id} value={t.orderNumber}>
-                        T{t.orderNumber}
-                        {t.label ? ` · ${t.label}` : ''}
+                      <option key={t.id} value={t.id}>
+                        {t.orderNumber != null ? `T${t.orderNumber} · ` : ''}
+                        {t.label || 'Table'}
                         {t.space?.name ? ` · ${t.space.name}` : ''}
                       </option>
                     ))}
@@ -403,7 +410,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                 <button
                   type="button"
                   className="btn btn-dark"
-                  disabled={busy || !newTableNumber}
+                  disabled={busy || !newTableId}
                   onClick={openTableTab}
                 >
                   Open tab

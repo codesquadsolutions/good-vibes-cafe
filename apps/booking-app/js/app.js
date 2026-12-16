@@ -612,19 +612,11 @@
       const act = e.target.closest('[data-act]');
       if (act) return handleAct(act.dataset.act);
       if (e.target.closest('[data-build]')) return go('/build');
+      const qBtn = e.target.closest('[data-q][data-mid]');
+      if (qBtn) { e.stopPropagation(); return adjustMenuQty(qBtn.dataset.mid, +qBtn.dataset.q); }
       const quick = e.target.closest('[data-quick]');
       if (quick) { e.stopPropagation(); return quickAdd(quick.dataset.quick); }
-      const it = e.target.closest('[data-item]');
-      if (it) {
-        if (it.dataset.held) return toast('That item is 86\'d right now');
-        const id = it.dataset.item;
-        if (id.startsWith('pz-')) {
-          const presetId = id.slice(3);
-          if (isHeld(presetId)) return toast('That pizza is 86\'d right now');
-          return go('/build/' + presetId);
-        }
-        itemSheet(id);
-      }
+      // Row tap does not open a customize sheet — only Build your pizza uses #/build.
     });
 
     // scroll spy for chips
@@ -637,67 +629,153 @@
     el.addEventListener('scroll', spy, { passive: true });
   }
 
+  function lineKeyForMenuId(id) {
+    if (String(id).startsWith('pz-')) {
+      const p = P.presets.find(x => x.id === id.slice(3));
+      if (!p) return id;
+      return 'pizza|' + p.size + '|' + JSON.stringify(Object.keys(p.toppings).sort().map(i => [i, p.toppings[i]]));
+    }
+    const m = MENU.find(x => x.id === id);
+    if (!m) return id;
+    return m.sizes ? m.id + '|M' : m.id;
+  }
+
+  function cartQtyForMenuId(id) {
+    const line = S.cart.find(l => l.key === lineKeyForMenuId(id));
+    return line ? line.qty : 0;
+  }
+
+  function displayPrice(m) {
+    if (m.preset) return m.price;
+    return m.sizes ? m.price + ADDON.M : m.price;
+  }
+
+  function itemControlsHtml(m, held) {
+    if (held) {
+      return `<button class="add-btn" aria-label="Unavailable" disabled>—</button>`;
+    }
+    const qty = cartQtyForMenuId(m.id);
+    if (qty > 0) {
+      return `<div class="stepper item-stepper" role="group" aria-label="Quantity for ${esc(m.name)}">
+        <button type="button" data-q="-1" data-mid="${m.id}" aria-label="Less ${esc(m.name)}">${I.minus}</button>
+        <span>${qty}</span>
+        <button type="button" data-q="1" data-mid="${m.id}" aria-label="More ${esc(m.name)}">${I.plus}</button>
+      </div>`;
+    }
+    return `<button class="add-btn" data-quick="${m.id}" aria-label="Add ${esc(m.name)}">${I.plus}</button>`;
+  }
+
   function itemHtml(m) {
-    const sized = m.sizes;
     const held = isHeld(m.id) || (m.preset && isHeld(m.preset));
     return `<div class="item${held ? ' sold-out' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
       <div class="em">${m.emoji}</div>
       <div class="info"><div class="name">${m.veg ? '<span class="veg"></span>' : ''}${esc(m.name)}${m.popular ? '<span class="tag">Popular</span>' : ''}${held ? '<span class="tag sold">86</span>' : ''}</div>
-        <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div><div class="price">${sized ? 'from ' : ''}${money(m.price)}</div></div>
-      <button class="add-btn" ${held || m.preset || sized ? '' : `data-quick="${m.id}"`} aria-label="Add ${esc(m.name)}" ${held ? 'disabled' : ''}>${held ? '—' : I.plus}</button></div>`;
+        <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div><div class="price">${money(displayPrice(m))}</div></div>
+      ${itemControlsHtml(m, held)}</div>`;
   }
 
   function cartBar() {
     return `<button class="cta live" data-act="cart"><span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartTotal())}</span></button>`;
   }
 
+  function quickAddPreset(presetId) {
+    if (isHeld(presetId)) return toast('That pizza is 86\'d right now');
+    const p = P.presets.find(x => x.id === presetId);
+    if (!p) return;
+    const label = P.sizes[p.size].label;
+    addLine({
+      key: lineKeyForMenuId('pz-' + p.id),
+      kind: 'pizza',
+      itemId: p.id,
+      name: `${label} ${p.name}`,
+      size: p.size,
+      toppings: Object.assign({}, p.toppings),
+      desc: pizzaDesc(p.toppings),
+      emoji: p.emoji,
+      price: pizzaPrice(p.size, p.toppings),
+      qty: 1,
+      meta: { presetId: p.id },
+    });
+    toast(`${p.emoji} ${esc(p.name)} pizza added`);
+    refreshMenuDock();
+    offerUpsell({ id: p.id, cat: 'pizza', pairsWith: p.pairsWith });
+  }
+
   function quickAdd(id) {
+    if (String(id).startsWith('pz-')) return quickAddPreset(id.slice(3));
     if (isHeld(id)) return toast('That item is 86\'d right now');
     const m = MENU.find(x => x.id === id);
-    addLine({ key: id, kind: 'item', itemId: id, name: m.name, desc: '', emoji: m.emoji, price: m.price, qty: 1 });
+    if (!m) return;
+    const size = m.sizes ? 'M' : '';
+    addLine({
+      key: lineKeyForMenuId(id),
+      kind: 'item',
+      itemId: id,
+      name: m.name,
+      desc: m.sizes ? 'Medium' : '',
+      emoji: m.emoji,
+      price: displayPrice(m),
+      qty: 1,
+    });
     toast(`${m.emoji} ${esc(m.name)} added`);
     refreshMenuDock();
     offerUpsell(m);
   }
+
+  function adjustMenuQty(id, delta) {
+    const key = lineKeyForMenuId(id);
+    const line = S.cart.find(l => l.key === key);
+    if (!line) {
+      if (delta > 0) return quickAdd(id);
+      return;
+    }
+    line.qty = Math.max(0, Math.min(20, line.qty + delta));
+    if (line.qty <= 0) S.cart = S.cart.filter(l => l.key !== key);
+    save();
+    refreshMenuDock();
+  }
+
+  function refreshItemControls() {
+    $$('.item[data-item]').forEach((row) => {
+      const id = row.dataset.item;
+      const held = !!row.dataset.held;
+      let m;
+      if (String(id).startsWith('pz-')) {
+        const p = P.presets.find(x => x.id === id.slice(3));
+        if (!p) return;
+        m = { id, name: p.name + ' pizza', emoji: p.emoji, preset: p.id };
+      } else {
+        m = MENU.find(x => x.id === id);
+      }
+      if (!m) return;
+      const next = itemControlsHtml(m, held);
+      const cur = row.querySelector('.add-btn, .item-stepper');
+      if (cur) cur.outerHTML = next;
+      else row.insertAdjacentHTML('beforeend', next);
+    });
+  }
+
   function refreshMenuDock() {
     const dock = $('.dock');
     if (cartCount()) {
       if (dock) dock.innerHTML = cartBar();
       else { const d = document.createElement('div'); d.className = 'dock with-nav'; d.innerHTML = cartBar(); pageEl().appendChild(d); }
+    } else if (dock) {
+      dock.remove();
     }
     $$('.nav .badge').forEach(b => b.remove());
     const orderLink = $('.nav a[href="#/cart"]');
     if (orderLink && cartCount()) orderLink.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`);
     const top = $('.topbar [data-act="cart"]');
-    if (top) { $('.badge', top) ? $('.badge', top).textContent = cartCount() : top.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`); }
-  }
-
-  function itemSheet(id) {
-    if (isHeld(id)) return toast('That item is 86\'d right now');
-    const m = MENU.find(x => x.id === id);
-    if (!m) return;
-    let size = 'M', qty = 1;
-    const unit = () => m.price + (m.sizes ? ADDON[size] : 0);
-    const html = () => `<div class="big-em">${m.emoji}</div>
-      <h3>${esc(m.name)}</h3><p>${esc(m.desc)}</p>
-      ${m.sizes ? `<div class="row"><b>Size</b><div class="size-toggle" id="sz">${['S', 'M', 'L'].map(s => `<button data-s="${s}" class="${s === size ? 'on' : ''}">${s}</button>`).join('')}</div></div>` : ''}
-      <div class="row"><b>Quantity</b><div class="stepper"><button data-q="-1">${I.minus}</button><span>${qty}</span><button data-q="1">${I.plus}</button></div></div>
-      <div style="height:18px"></div>
-      <button class="cta live" id="addit"><span>Add to order</span><span class="r">${money(unit() * qty)}</span></button>`;
-    const o = openSheet(html());
-    const sheet = $('.sheet', o);
-    sheet.addEventListener('click', e => {
-      const s = e.target.closest('[data-s]'), q = e.target.closest('[data-q]');
-      if (s) size = s.dataset.s;
-      else if (q) qty = Math.max(1, Math.min(20, qty + +q.dataset.q));
-      else if (e.target.closest('#addit')) {
-        addLine({ key: id + '|' + (m.sizes ? size : ''), kind: 'item', itemId: id, name: m.name, desc: m.sizes ? { S: 'Small', M: 'Medium', L: 'Large' }[size] : '', emoji: m.emoji, price: unit(), qty });
-        closeOverlay(); toast(`${m.emoji} ${esc(m.name)} added`); refreshMenuDock();
-        offerUpsell(m);
-        return;
-      } else return;
-      sheet.innerHTML = `<div class="grab"></div>${html()}`;
-    });
+    if (top) {
+      if (cartCount()) {
+        $('.badge', top) ? $('.badge', top).textContent = cartCount() : top.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`);
+      } else {
+        const b = $('.badge', top);
+        if (b) b.remove();
+      }
+    }
+    refreshItemControls();
   }
 
   /* =================================================================

@@ -215,6 +215,8 @@ model TableSession {
   status           TableSessionStatus @default(OPEN)
   customerName    String?            @map("customer_name")
   customerPhone    String?            @map("customer_phone")
+  /// Party size seated at the table (floor occupy).
+  coverCount       Int                @default(0) @map("cover_count")
   orders           FoodOrder[]
   payment          Payment?
   billNo           String?            @unique @map("bill_no")
