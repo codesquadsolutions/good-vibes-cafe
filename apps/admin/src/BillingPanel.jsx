@@ -40,7 +40,7 @@ function calcPreview(lines, discountPercent) {
 const DISCOUNT_PRESETS = [0, 5, 10, 15];
 
 export default function BillingPanel({ onError, settleSessionId = null, onSettled }) {
-  const [mode, setMode] = useState('takeaway');
+  const [mode, setMode] = useState('dine_in');
   const [categories, setCategories] = useState([]);
   const [openTabs, setOpenTabs] = useState([]);
   const [tables, setTables] = useState([]);

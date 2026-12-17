@@ -2606,7 +2606,7 @@ export default function App() {
                         <span>Name</span>
                         <input
                           className="input"
-                          placeholder="e.g. Terracotta Brick Terrace"
+                          placeholder="e.g. COSMO"
                           value={spaceForm.name}
                           onChange={(e) => updateSpaceField('name', e.target.value)}
                           required
@@ -2616,7 +2616,7 @@ export default function App() {
                         <span>Slug</span>
                         <input
                           className="input"
-                          placeholder="brick-terrace"
+                          placeholder="cosmo"
                           value={spaceForm.slug}
                           onChange={(e) => {
                             setSpaceSlugTouched(true);

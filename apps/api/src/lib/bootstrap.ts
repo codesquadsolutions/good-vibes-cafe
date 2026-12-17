@@ -1,38 +1,46 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from './prisma';
 
+/** Legacy slugs → current brand spaces (COMET / COSMO / MARS / ORBIT). */
+const SPACE_SLUG_ALIASES: Record<string, string> = {
+  'yellow-hall': 'comet',
+  'brick-terrace': 'cosmo',
+  courtyard: 'mars',
+  'celebration-room': 'orbit',
+};
+
 export const DEFAULT_SPACES = [
   {
-    slug: 'yellow-hall',
-    name: 'The Yellow Hall & Counter',
-    tagline: 'Vintage tall windows, high-top tables & patisserie counter.',
+    slug: 'comet',
+    name: 'COMET',
+    tagline: 'Come Over, Make Every Time-count',
     capacity: 20,
     minGuests: 1,
     bookableForEvents: true,
     sortOrder: 1,
   },
   {
-    slug: 'brick-terrace',
-    name: 'Terracotta Brick Terrace',
-    tagline: 'Warm pendant lamps, wooden picnic benches & breezy semi-open roof.',
+    slug: 'cosmo',
+    name: 'COSMO',
+    tagline: 'Come On, Stay, Make Occasions',
     capacity: 32,
     minGuests: 2,
     bookableForEvents: true,
     sortOrder: 2,
   },
   {
-    slug: 'courtyard',
-    name: 'Fairy-Light Garden Courtyard',
-    tagline: 'Stone pillars, lush bamboo & overhead string lights after dusk.',
+    slug: 'mars',
+    name: 'MARS',
+    tagline: 'Meet And Relax Socially',
     capacity: 18,
     minGuests: 2,
     bookableForEvents: true,
     sortOrder: 3,
   },
   {
-    slug: 'celebration-room',
-    name: 'Private Celebration Hall',
-    tagline: 'Dedicated birthday & event setup with floral table, decor & long benches.',
+    slug: 'orbit',
+    name: 'ORBIT',
+    tagline: 'Open Retreat for Bites, Interaction & Togetherness',
     capacity: 35,
     minGuests: 6,
     bookableForEvents: true,
@@ -236,14 +244,14 @@ export const DEFAULT_MENU: Array<{
 
 /** Default dining tables per space slug (only seeded when that space has zero tables). */
 export const DEFAULT_TABLES_BY_SPACE: Record<string, Array<{ label: string; seats: number }>> = {
-  'yellow-hall': [
+  comet: [
     { label: 'T1', seats: 2 },
     { label: 'T2', seats: 4 },
     { label: 'T3', seats: 4 },
     { label: 'T4', seats: 4 },
     { label: 'T5', seats: 6 },
   ],
-  'brick-terrace': [
+  cosmo: [
     { label: 'T1', seats: 4 },
     { label: 'T2', seats: 4 },
     { label: 'T3', seats: 4 },
@@ -253,13 +261,13 @@ export const DEFAULT_TABLES_BY_SPACE: Record<string, Array<{ label: string; seat
     { label: 'T7', seats: 8 },
     { label: 'T8', seats: 8 },
   ],
-  courtyard: [
+  mars: [
     { label: 'T1', seats: 2 },
     { label: 'T2', seats: 4 },
     { label: 'T3', seats: 4 },
     { label: 'T4', seats: 6 },
   ],
-  'celebration-room': [
+  orbit: [
     { label: 'Long Table A', seats: 12 },
     { label: 'Long Table B', seats: 12 },
     { label: 'Kids Corner', seats: 6 },
@@ -267,11 +275,36 @@ export const DEFAULT_TABLES_BY_SPACE: Record<string, Array<{ label: string; seat
 };
 
 export async function ensureDefaultData() {
+  // Rename legacy space slugs → COMET / COSMO / MARS / ORBIT (idempotent).
+  for (const [fromSlug, toSlug] of Object.entries(SPACE_SLUG_ALIASES)) {
+    const legacy = await prisma.space.findUnique({ where: { slug: fromSlug } });
+    if (!legacy) continue;
+    const clash = await prisma.space.findUnique({ where: { slug: toSlug } });
+    if (clash && clash.id !== legacy.id) continue;
+    const next = DEFAULT_SPACES.find((s) => s.slug === toSlug);
+    await prisma.space.update({
+      where: { id: legacy.id },
+      data: {
+        slug: toSlug,
+        ...(next
+          ? {
+              name: next.name,
+              tagline: next.tagline,
+              sortOrder: next.sortOrder,
+            }
+          : {}),
+      },
+    });
+  }
+
   for (const space of DEFAULT_SPACES) {
-    // Only seed missing spaces — never overwrite admin edits on restart.
     await prisma.space.upsert({
       where: { slug: space.slug },
-      update: {},
+      update: {
+        name: space.name,
+        tagline: space.tagline,
+        sortOrder: space.sortOrder,
+      },
       create: space,
     });
   }

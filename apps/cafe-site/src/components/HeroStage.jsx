@@ -145,7 +145,7 @@ export default function HeroStage({ onBookClick }) {
               className="btn btn-saffron"
               style={{ width: '100%' }}
               onClick={() =>
-                onBookClick({ type: 'CELEBRATION', spaceSlug: 'celebration-room' })
+                onBookClick({ type: 'CELEBRATION', spaceSlug: 'orbit' })
               }
             >
               Book Celebration Space <ArrowRight size={16} />

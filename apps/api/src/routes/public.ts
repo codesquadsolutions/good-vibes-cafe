@@ -503,10 +503,10 @@ router.get('/availability', async (req, res, next) => {
       return {
         timeSlot: slot,
         available:
-          !blocked && remaining > 0 && !(space?.slug === 'celebration-room' && hasPrivateEvent),
+          !blocked && remaining > 0 && !(space?.slug === 'orbit' && hasPrivateEvent),
         blockedReason:
           blocked?.reason ||
-          (space?.slug === 'celebration-room' && hasPrivateEvent ? 'Private event booked' : null),
+          (space?.slug === 'orbit' && hasPrivateEvent ? 'Private event booked' : null),
         remainingCapacity: remaining,
         availableTables: [],
         tablesTotal: 0,

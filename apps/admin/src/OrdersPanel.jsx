@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Ban, CircleDollarSign, Eye, Printer, ShoppingBag, X } from 'lucide-react';
+import { ArrowLeft, Ban, CircleDollarSign, Pencil, Printer, ShoppingBag } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
 
@@ -22,66 +21,28 @@ function formatTime(iso) {
   });
 }
 
+function formatDateTime(iso) {
+  return new Date(iso).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function itemCountLabel(count) {
   return `${count} item${count === 1 ? '' : 's'}`;
 }
 
-function ItemsModal({ detail, onClose }) {
-  if (!detail || typeof document === 'undefined') return null;
+function statusPillClass(status) {
+  if (status === 'bill_requested') return 'ready';
+  if (status === 'open') return 'sent';
+  return status || 'sent';
+}
 
-  return createPortal(
-    <div className="order-modal-scrim" role="presentation" onClick={onClose}>
-      <div
-        className="order-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Ordered items"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="order-modal-head">
-          <div>
-            <h3>{detail.title}</h3>
-            <p>{detail.subtitle}</p>
-          </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            onClick={onClose}
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
-        </header>
-
-        <ul className="order-modal-items">
-          {detail.items.length ? (
-            detail.items.map((item, index) => (
-              <li key={item.id || `${item.name}-${index}`}>
-                <span className="order-modal-qty">{item.quantity}×</span>
-                <span className="order-modal-copy">
-                  <strong>{item.name}</strong>
-                  {item.description ? <em>{item.description}</em> : null}
-                </span>
-                {item.lineTotal != null || item.price != null ? (
-                  <span className="order-modal-price">
-                    {money(item.lineTotal ?? Number(item.price || 0) * Number(item.quantity || 0))}
-                  </span>
-                ) : null}
-              </li>
-            ))
-          ) : (
-            <li className="order-modal-empty">No items on this order.</li>
-          )}
-        </ul>
-
-        <footer className="order-modal-foot">
-          <span>{itemCountLabel(detail.items.length)}</span>
-          <strong>{money(detail.total)}</strong>
-        </footer>
-      </div>
-    </div>,
-    document.body,
-  );
+function statusLabel(status) {
+  if (status === 'bill_requested') return 'bill';
+  return status || '—';
 }
 
 export default function OrdersPanel({ onError, onSettleSession }) {
@@ -92,7 +53,7 @@ export default function OrdersPanel({ onError, onSettleSession }) {
   const [q, setQ] = useState('');
   const [todayOnly, setTodayOnly] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [itemsDetail, setItemsDetail] = useState(null);
+  const [selectedKey, setSelectedKey] = useState(null);
 
   const load = async () => {
     try {
@@ -122,20 +83,6 @@ export default function OrdersPanel({ onError, onSettleSession }) {
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, todayOnly]);
-
-  useEffect(() => {
-    if (!itemsDetail) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') setItemsDetail(null);
-    };
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = prev;
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [itemsDetail]);
 
   const sessionById = useMemo(() => {
     const map = new Map();
@@ -178,21 +125,25 @@ export default function OrdersPanel({ onError, onSettleSession }) {
       ...Array.from(groups.values()).map((group) => {
         const tickets = group.tickets
           .slice()
-          .sort((a, b) => (a.round || 0) - (b.round || 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+          .sort(
+            (a, b) =>
+              (a.round || 0) - (b.round || 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt),
+          );
         const active = tickets.filter((t) => t.status !== 'cancelled');
         const items = active.flatMap((t) => t.items || []);
         const total = active.reduce((sum, t) => sum + (t.total || 0), 0);
         const live = sessionById.get(group.id);
-        let status = live?.status || 'open';
+        let rowStatus = live?.status || 'open';
         if (!live) {
-          if (active.length === 0) status = 'cancelled';
-          else if (active.every((t) => t.status === 'served')) status = 'served';
-          else if (active.some((t) => t.status === 'ready')) status = 'ready';
-          else if (active.some((t) => t.status === 'preparing')) status = 'preparing';
-          else status = 'sent';
+          if (active.length === 0) rowStatus = 'cancelled';
+          else if (active.every((t) => t.status === 'served')) rowStatus = 'served';
+          else if (active.some((t) => t.status === 'ready')) rowStatus = 'ready';
+          else if (active.some((t) => t.status === 'preparing')) rowStatus = 'preparing';
+          else rowStatus = 'sent';
         }
         return {
           kind: 'session',
+          key: `session-${group.id}`,
           id: group.id,
           code: live?.code || group.code,
           tableNumber: live?.tableNumber || group.tableNumber,
@@ -202,7 +153,7 @@ export default function OrdersPanel({ onError, onSettleSession }) {
           roundCount: active.length,
           items,
           total: live?.billTotal ?? total,
-          status,
+          status: rowStatus,
           tickets,
           session: live || {
             id: group.id,
@@ -212,13 +163,16 @@ export default function OrdersPanel({ onError, onSettleSession }) {
             customerPhone: group.customerPhone,
             billTotal: total,
             roundCount: active.length,
-            status,
+            status: rowStatus,
             orders: tickets,
             createdAt: group.createdAt,
           },
         };
       }),
-      ...singles,
+      ...singles.map((row) => ({
+        ...row,
+        key: `order-${row.order.id}`,
+      })),
     ];
 
     rows.sort((a, b) => {
@@ -228,6 +182,15 @@ export default function OrdersPanel({ onError, onSettleSession }) {
     });
     return rows;
   }, [orders, sessionById]);
+
+  const selected = useMemo(
+    () => billRows.find((row) => row.key === selectedKey) || null,
+    [billRows, selectedKey],
+  );
+
+  useEffect(() => {
+    if (selectedKey && !selected) setSelectedKey(null);
+  }, [selectedKey, selected]);
 
   const setStatusFor = async (order, next) => {
     try {
@@ -247,23 +210,242 @@ export default function OrdersPanel({ onError, onSettleSession }) {
     }
   };
 
-  const openSessionItems = (row) => {
-    setItemsDetail({
-      title: `Table ${row.tableNumber}`,
-      subtitle: `${row.code} · ${row.roundCount} round${row.roundCount === 1 ? '' : 's'} · ${row.customerName || 'Guest'}`,
-      items: row.items || [],
-      total: row.total,
-    });
-  };
+  if (selected) {
+    const isSession = selected.kind === 'session';
+    const title = isSession
+      ? `Table ${selected.tableNumber}`
+      : modeLabel(selected.order.mode, selected.order.tableNumber);
+    const subtitle = isSession
+      ? `${selected.code} · ${formatDateTime(selected.createdAt)}`
+      : `#${selected.order.number} · ${formatDateTime(selected.order.createdAt)}`;
+    const rowStatus = isSession ? selected.status : selected.order.status;
+    const items = isSession ? selected.items || [] : selected.order.items || [];
+    const total = isSession ? selected.total : selected.order.total;
+    const customerName = isSession
+      ? selected.customerName || 'Guest'
+      : selected.order.customerName || 'Guest';
+    const customerPhone = isSession
+      ? selected.customerPhone || '—'
+      : selected.order.customerPhone || '—';
 
-  const openOrderItems = (order) => {
-    setItemsDetail({
-      title: modeLabel(order.mode, order.tableNumber),
-      subtitle: `#${order.number} · ${order.customerName || 'Guest'}`,
-      items: order.items || [],
-      total: order.total,
-    });
-  };
+    return (
+      <section className="page-section orders-page orders-detail-page">
+        <div className="stage-top orders-top">
+          <div className="greeting">
+            <button
+              type="button"
+              className="btn btn-ghost orders-back-btn"
+              onClick={() => setSelectedKey(null)}
+            >
+              <ArrowLeft size={16} />
+              Back to orders
+            </button>
+            <h1 className="page-title">{title}</h1>
+            <p>{subtitle}</p>
+          </div>
+          <span className={`status-pill ${statusPillClass(rowStatus)}`}>
+            {statusLabel(rowStatus)}
+          </span>
+        </div>
+
+        <div className="order-detail-panel panel">
+          <div className="order-detail-summary">
+            <div>
+              <span className="label">Guest</span>
+              <strong>{customerName}</strong>
+              <span className="muted">+91 {customerPhone}</span>
+            </div>
+            <div>
+              <span className="label">Total</span>
+              <strong className="order-detail-total">{money(total)}</strong>
+              <span className="muted">{itemCountLabel(items.length)}</span>
+            </div>
+            {isSession ? (
+              <div>
+                <span className="label">Rounds</span>
+                <strong>
+                  {selected.roundCount} round{selected.roundCount === 1 ? '' : 's'}
+                </strong>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="order-detail-actions">
+            {isSession ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => printTableSessionBill(selected.session)}
+                >
+                  <Printer size={15} />
+                  Print bill
+                </button>
+                {selected.status === 'open' || selected.status === 'bill_requested' ? (
+                  <button
+                    type="button"
+                    className="btn btn-dark"
+                    onClick={() => onSettleSession?.(selected.session.id)}
+                  >
+                    Settle
+                  </button>
+                ) : null}
+                {selected.status === 'open' ? (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setSessionStatus(selected.session, 'bill_requested')}
+                  >
+                    Request bill
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setSessionStatus(selected.session, 'closed')}
+                >
+                  Close tab
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => printKitchenTicket(selected.order)}
+                >
+                  <Printer size={15} />
+                  Print
+                </button>
+                {selected.order.status === 'sent' || selected.order.status === 'preparing' ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => setStatusFor(selected.order, 'cancelled')}
+                  >
+                    Cancel
+                  </button>
+                ) : null}
+                {selected.order.status === 'ready' ? (
+                  <button
+                    type="button"
+                    className="btn btn-dark"
+                    onClick={() => setStatusFor(selected.order, 'served')}
+                  >
+                    Served
+                  </button>
+                ) : null}
+                {selected.order.status === 'cancelled' ||
+                selected.order.status === 'served' ||
+                selected.order.status === 'ready' ? null : (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() =>
+                      setStatusFor(
+                        selected.order,
+                        selected.order.status === 'sent' ? 'preparing' : 'ready',
+                      )
+                    }
+                  >
+                    Advance
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          {isSession && selected.tickets?.length ? (
+            <div className="order-detail-rounds">
+              <h3>Kitchen rounds</h3>
+              <ul>
+                {selected.tickets.map((ticket) => (
+                  <li key={ticket.id}>
+                    <div className="order-detail-round-head">
+                      <strong>
+                        Round {ticket.round || '—'} · #{ticket.number}
+                      </strong>
+                      <span className={`status-pill ${ticket.status}`}>{ticket.status}</span>
+                    </div>
+                    <div className="muted">
+                      {formatTime(ticket.createdAt)} · {money(ticket.total)}
+                    </div>
+                    <div className="order-detail-round-actions">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        title="Print ticket"
+                        onClick={() => printKitchenTicket(ticket)}
+                      >
+                        <Printer size={14} />
+                      </button>
+                      {ticket.status === 'sent' || ticket.status === 'preparing' ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={() => setStatusFor(ticket, 'cancelled')}
+                        >
+                          Cancel
+                        </button>
+                      ) : null}
+                      {ticket.status === 'ready' ? (
+                        <button
+                          type="button"
+                          className="btn btn-dark"
+                          onClick={() => setStatusFor(ticket, 'served')}
+                        >
+                          Served
+                        </button>
+                      ) : null}
+                      {ticket.status === 'cancelled' ||
+                      ticket.status === 'served' ||
+                      ticket.status === 'ready' ? null : (
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() =>
+                            setStatusFor(ticket, ticket.status === 'sent' ? 'preparing' : 'ready')
+                          }
+                        >
+                          Advance
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <div className="order-detail-items">
+            <h3>Items</h3>
+            <ul>
+              {items.length ? (
+                items.map((item, index) => (
+                  <li key={item.id || `${item.name}-${index}`}>
+                    <span className="order-modal-qty">{item.quantity}×</span>
+                    <span className="order-modal-copy">
+                      <strong>{item.name}</strong>
+                      {item.description ? <em>{item.description}</em> : null}
+                    </span>
+                    {item.lineTotal != null || item.price != null ? (
+                      <span className="order-modal-price">
+                        {money(
+                          item.lineTotal ?? Number(item.price || 0) * Number(item.quantity || 0),
+                        )}
+                      </span>
+                    ) : null}
+                  </li>
+                ))
+              ) : (
+                <li className="order-modal-empty">No items on this order.</li>
+              )}
+            </ul>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="page-section orders-page">
@@ -273,7 +455,7 @@ export default function OrdersPanel({ onError, onSettleSession }) {
             <ShoppingBag size={18} className="orders-title-icon" aria-hidden="true" />
             Orders
           </h1>
-          <p>Open tabs, kitchen tickets, and bills.</p>
+          <p>Open an order to view details and take action.</p>
         </div>
       </div>
 
@@ -301,246 +483,95 @@ export default function OrdersPanel({ onError, onSettleSession }) {
         </div>
       </div>
 
-      {sessions.length > 0 ? (
-        <div className="open-tabs-strip">
-          <h2 className="label" style={{ margin: '0 0 10px' }}>Open table tabs</h2>
-          <div className="open-tabs-grid">
-            {sessions.map((session) => (
-              <article
-                key={session.id}
-                className={`open-tab-card ${session.status === 'bill_requested' ? 'bill' : ''}`}
-              >
-                <div className="ticket-top">
-                  <strong>Table {session.tableNumber}</strong>
-                  <span className={`status-pill ${session.status === 'bill_requested' ? 'ready' : 'sent'}`}>
-                    {session.status === 'bill_requested' ? 'Bill requested' : 'Open'}
-                  </span>
-                </div>
-                <div className="muted">{session.code} · {session.roundCount} round{session.roundCount === 1 ? '' : 's'}</div>
-                <div style={{ margin: '8px 0', fontWeight: 700 }}>{money(session.billTotal)}</div>
-                <div className="muted" style={{ marginBottom: 10 }}>
-                  {session.customerName || 'Guest'} · +91 {session.customerPhone || '—'}
-                </div>
-                <div className="ticket-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon"
-                    title="Print bill"
-                    onClick={() => printTableSessionBill(session)}
-                  >
-                    <Printer size={15} />
-                  </button>
-                  {session.status === 'bill_requested' || session.status === 'open' ? (
+      <div className="orders-main">
+        <div className="toolbar-row orders-toolbar">
+          <input
+            type="search"
+            placeholder="Search name, phone, order #"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') load();
+            }}
+          />
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="ALL">All statuses</option>
+            <option value="sent">Sent</option>
+            <option value="preparing">Preparing</option>
+            <option value="ready">Ready</option>
+            <option value="served">Served</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <label className="check-inline">
+            <input
+              type="checkbox"
+              checked={todayOnly}
+              onChange={(e) => setTodayOnly(e.target.checked)}
+            />
+            Today only
+          </label>
+          <button type="button" className="btn btn-outline" onClick={load}>
+            Search
+          </button>
+        </div>
+
+        {loading && !billRows.length ? (
+          <div className="empty-state">Loading orders…</div>
+        ) : !billRows.length ? (
+          <div className="empty-state">No food orders match these filters.</div>
+        ) : (
+          <div className="orders-list-table" role="list">
+            {billRows.map((row) => {
+              if (row.kind === 'session') {
+                return (
+                  <div key={row.key} className="orders-list-row" role="listitem">
+                    <div className="orders-list-main">
+                      <strong>Table {row.tableNumber}</strong>
+                      <span className="orders-list-sub">
+                        {row.code} · {formatTime(row.createdAt)} · {row.customerName || 'Guest'}
+                      </span>
+                    </div>
+                    <span className={`status-pill ${statusPillClass(row.status)}`}>
+                      {statusLabel(row.status)}
+                    </span>
+                    <strong className="orders-list-amount">{money(row.total)}</strong>
                     <button
                       type="button"
-                      className="btn btn-dark"
-                      onClick={() => onSettleSession?.(session.id)}
+                      className="btn btn-outline orders-edit-btn"
+                      onClick={() => setSelectedKey(row.key)}
                     >
-                      Settle
+                      <Pencil size={14} />
+                      Edit
                     </button>
-                  ) : null}
-                  {session.status === 'open' ? (
-                    <button type="button" className="btn btn-outline" onClick={() => setSessionStatus(session, 'bill_requested')}>
-                      Request bill
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn btn-ghost" onClick={() => setSessionStatus(session, 'closed')}>
-                    Close tab
+                  </div>
+                );
+              }
+
+              const order = row.order;
+              return (
+                <div key={row.key} className="orders-list-row" role="listitem">
+                  <div className="orders-list-main">
+                    <strong>{modeLabel(order.mode, order.tableNumber)}</strong>
+                    <span className="orders-list-sub">
+                      #{order.number} · {formatTime(order.createdAt)} · {order.customerName || 'Guest'}
+                    </span>
+                  </div>
+                  <span className={`status-pill ${order.status}`}>{order.status}</span>
+                  <strong className="orders-list-amount">{money(order.total)}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-outline orders-edit-btn"
+                    onClick={() => setSelectedKey(row.key)}
+                  >
+                    <Pencil size={14} />
+                    Edit
                   </button>
                 </div>
-              </article>
-            ))}
+              );
+            })}
           </div>
-        </div>
-      ) : null}
-
-      <div className="orders-main">
-          <div className="toolbar-row orders-toolbar">
-            <input
-              type="search"
-              placeholder="Search name, phone, order #"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') load();
-              }}
-            />
-            <select value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="ALL">All statuses</option>
-              <option value="sent">Sent</option>
-              <option value="preparing">Preparing</option>
-              <option value="ready">Ready</option>
-              <option value="served">Served</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-            <label className="check-inline">
-              <input
-                type="checkbox"
-                checked={todayOnly}
-                onChange={(e) => setTodayOnly(e.target.checked)}
-              />
-              Today only
-            </label>
-            <button type="button" className="btn btn-outline" onClick={load}>
-              Search
-            </button>
-          </div>
-
-          {loading && !billRows.length ? (
-            <div className="empty-state">Loading orders…</div>
-          ) : !billRows.length ? (
-            <div className="empty-state">No food orders match these filters.</div>
-          ) : (
-            <div className="orders-card-list">
-              {billRows.map((row) => {
-                if (row.kind === 'session') {
-                  const statusClass =
-                    row.status === 'bill_requested'
-                      ? 'ready'
-                      : row.status === 'open'
-                        ? 'sent'
-                        : row.status;
-                  return (
-                    <article key={`session-${row.id}`} className="order-card">
-                      <div className="order-card-top">
-                        <div className="order-card-main">
-                          <strong>Table {row.tableNumber}</strong>
-                          <span className="order-card-sub">
-                            Bill {row.code} · {formatTime(row.createdAt)}
-                          </span>
-                        </div>
-                        <span className={`status-pill ${statusClass}`}>
-                          {row.status === 'bill_requested' ? 'bill' : row.status}
-                        </span>
-                      </div>
-
-                      <div className="order-card-meta">
-                        <span>{row.customerName || 'Guest'}</span>
-                        <span>+91 {row.customerPhone || '—'}</span>
-                        <span>
-                          {row.roundCount} round{row.roundCount === 1 ? '' : 's'}
-                        </span>
-                      </div>
-
-                      <div className="order-card-foot">
-                        <div className="order-card-total">
-                          <strong>{money(row.total)}</strong>
-                          <button
-                            type="button"
-                            className="btn btn-outline order-view-btn"
-                            onClick={() => openSessionItems(row)}
-                          >
-                            <Eye size={15} />
-                            View · {itemCountLabel(row.items.length)}
-                          </button>
-                        </div>
-                        <div className="order-card-actions">
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-icon"
-                            onClick={() => printTableSessionBill(row.session)}
-                            title="Print bill"
-                            aria-label="Print bill"
-                          >
-                            <Printer size={15} />
-                          </button>
-                          {row.status === 'open' || row.status === 'bill_requested' ? (
-                            <button
-                              type="button"
-                              className="btn btn-dark"
-                              onClick={() => onSettleSession?.(row.session.id)}
-                            >
-                              Settle
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    </article>
-                  );
-                }
-
-                const order = row.order;
-                const items = order.items || [];
-                return (
-                  <article key={order.id} className="order-card">
-                    <div className="order-card-top">
-                      <div className="order-card-main">
-                        <strong>{modeLabel(order.mode, order.tableNumber)}</strong>
-                        <span className="order-card-sub">
-                          #{order.number} · {formatTime(order.createdAt)}
-                        </span>
-                      </div>
-                      <span className={`status-pill ${order.status}`}>{order.status}</span>
-                    </div>
-
-                    <div className="order-card-meta">
-                      <span>{order.customerName || 'Guest'}</span>
-                      <span>+91 {order.customerPhone || '—'}</span>
-                    </div>
-
-                    <div className="order-card-foot">
-                      <div className="order-card-total">
-                        <strong>{money(order.total)}</strong>
-                        <button
-                          type="button"
-                          className="btn btn-outline order-view-btn"
-                          onClick={() => openOrderItems(order)}
-                        >
-                          <Eye size={15} />
-                          View · {itemCountLabel(items.length)}
-                        </button>
-                      </div>
-                      <div className="order-card-actions">
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon"
-                          onClick={() => printKitchenTicket(order)}
-                          title="Print"
-                          aria-label="Print"
-                        >
-                          <Printer size={15} />
-                        </button>
-                        {order.status === 'sent' || order.status === 'preparing' ? (
-                          <button
-                            type="button"
-                            className="btn btn-danger"
-                            onClick={() => setStatusFor(order, 'cancelled')}
-                          >
-                            Cancel
-                          </button>
-                        ) : null}
-                        {order.status === 'ready' ? (
-                          <button
-                            type="button"
-                            className="btn btn-dark"
-                            onClick={() => setStatusFor(order, 'served')}
-                          >
-                            Served
-                          </button>
-                        ) : null}
-                        {order.status === 'cancelled' ||
-                        order.status === 'served' ||
-                        order.status === 'ready' ? null : (
-                          <button
-                            type="button"
-                            className="btn btn-outline"
-                            onClick={() =>
-                              setStatusFor(order, order.status === 'sent' ? 'preparing' : 'ready')
-                            }
-                          >
-                            Advance
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
+        )}
       </div>
-
-      <ItemsModal detail={itemsDetail} onClose={() => setItemsDetail(null)} />
     </section>
   );
 }

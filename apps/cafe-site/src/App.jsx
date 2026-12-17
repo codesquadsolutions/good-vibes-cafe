@@ -15,8 +15,8 @@ import StickyMobileBar from './components/StickyMobileBar';
 const TICKER_ITEMS = [
   '100% Vegetarian Kitchen',
   'Thin-Crust Pizzas from ₹149',
-  'Private Celebration Hall (6–35 Guests)',
-  'Fairy-Light Brick Terrace',
+  'ORBIT · Private celebrations (6–35 guests)',
+  'COSMO · Come On, Stay, Make Occasions',
   'Daily Happy Hours',
   'Jain Food Available',
   'Bhogadi Main Road, Mysuru · Open 12 PM – 10 PM',

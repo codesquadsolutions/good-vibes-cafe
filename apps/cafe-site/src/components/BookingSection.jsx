@@ -29,7 +29,7 @@ export default function BookingSection({ preset }) {
   const [spaces, setSpaces] = useState(SPACES);
 
   const [type, setType] = useState('TABLE');
-  const [spaceSlug, setSpaceSlug] = useState('brick-terrace');
+  const [spaceSlug, setSpaceSlug] = useState('cosmo');
   const [tableId, setTableId] = useState('');
   const [date, setDate] = useState(getTodayIST);
   const [timeSlot, setTimeSlot] = useState('19:00');
@@ -271,7 +271,7 @@ export default function BookingSection({ preset }) {
                       className={`type-pill ${type === item.value ? 'active' : ''}`}
                       onClick={() => {
                         setType(item.value);
-                        if (item.value === 'CELEBRATION') setSpaceSlug('celebration-room');
+                        if (item.value === 'CELEBRATION') setSpaceSlug('orbit');
                       }}
                     >
                       {item.label}
