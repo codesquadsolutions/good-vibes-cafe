@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Banknote, Printer, RotateCcw, IndianRupee } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { printSettledBill } from './lib/printReceipt';
@@ -16,40 +16,130 @@ function cafeTodayYmd() {
   }).format(new Date());
 }
 
-function formatTime(iso) {
+function daysInMonth(year, monthIndex0) {
+  return new Date(year, monthIndex0 + 1, 0).getDate();
+}
+
+function monthBounds(ym) {
+  const [y, m] = String(ym).split('-').map(Number);
+  if (!y || !m) return null;
+  const last = daysInMonth(y, m - 1);
+  const mm = String(m).padStart(2, '0');
+  return {
+    from: `${y}-${mm}-01`,
+    to: `${y}-${mm}-${String(last).padStart(2, '0')}`,
+  };
+}
+
+function monthKeyFromRange(from, to) {
+  if (!from || !to || from.slice(0, 7) !== to.slice(0, 7)) return '';
+  const bounds = monthBounds(from.slice(0, 7));
+  if (!bounds) return '';
+  return bounds.from === from && bounds.to === to ? from.slice(0, 7) : '';
+}
+
+function buildMonthOptions(todayYmd) {
+  const [ty, tm] = todayYmd.split('-').map(Number);
+  const options = [];
+  for (let i = 0; i < 18; i++) {
+    const d = new Date(ty, tm - 1 - i, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const value = `${y}-${String(m).padStart(2, '0')}`;
+    const label = d.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+    options.push({ value, label });
+  }
+  return options;
+}
+
+function formatWhen(iso, showDate) {
   if (!iso) return '—';
-  return new Date(iso).toLocaleTimeString('en-IN', {
+  const d = new Date(iso);
+  if (showDate) {
+    return d.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  return d.toLocaleTimeString('en-IN', {
     hour: '2-digit',
     minute: '2-digit',
   });
 }
 
 export default function TodayPanel({ onError }) {
-  const [date, setDate] = useState(cafeTodayYmd());
+  const today = cafeTodayYmd();
+  const [from, setFrom] = useState(today);
+  const [to, setTo] = useState(today);
+  const [month, setMonth] = useState('');
   const [summary, setSummary] = useState(null);
   const [bills, setBills] = useState([]);
   const [shop, setShop] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
 
-  const load = async (ymd = date) => {
+  const monthOptions = useMemo(() => buildMonthOptions(today), [today]);
+  const multiDay = from !== to;
+
+  const rangeLabel = useMemo(() => {
+    if (month) {
+      const opt = monthOptions.find((o) => o.value === month);
+      return opt?.label || month;
+    }
+    if (from === to) {
+      if (from === today) return 'Today';
+      return from;
+    }
+    return `${from} → ${to}`;
+  }, [from, to, month, monthOptions, today]);
+
+  const load = async (fromYmd = from, toYmd = to) => {
     try {
       setLoading(true);
-      const res = await adminApi.billingToday(ymd);
+      const res = await adminApi.billingToday(fromYmd, toYmd);
       setSummary(res.summary || null);
       setBills(res.bills || []);
       setShop(res.shop || null);
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Could not load today');
+      onError?.(err instanceof Error ? err.message : 'Could not load summary');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load(date);
+    load(from, to);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date]);
+  }, [from, to]);
+
+  const applyMonth = (ym) => {
+    setMonth(ym);
+    if (!ym) return;
+    const bounds = monthBounds(ym);
+    if (!bounds) return;
+    setFrom(bounds.from);
+    setTo(bounds.to);
+  };
+
+  const onFromChange = (value) => {
+    const nextFrom = value || today;
+    let nextTo = to;
+    if (nextFrom > nextTo) nextTo = nextFrom;
+    setFrom(nextFrom);
+    setTo(nextTo);
+    setMonth(monthKeyFromRange(nextFrom, nextTo));
+  };
+
+  const onToChange = (value) => {
+    const nextTo = value || today;
+    let nextFrom = from;
+    if (nextTo < nextFrom) nextFrom = nextTo;
+    setFrom(nextFrom);
+    setTo(nextTo);
+    setMonth(monthKeyFromRange(nextFrom, nextTo));
+  };
 
   const reprint = (bill) => {
     printSettledBill({ ...bill, shop: bill.shop || shop });
@@ -90,21 +180,50 @@ export default function TodayPanel({ onError }) {
     <section className="page-section">
       <div className="stage-top">
         <div>
-          <p className="label">Today</p>
+          <p className="label">{rangeLabel}</p>
           <h2 style={{ margin: '4px 0 0' }}>Day summary</h2>
           <p className="muted" style={{ margin: '6px 0 0' }}>
             Settled bills · void · change tender · reprint
           </p>
         </div>
-        <label className="field" style={{ minWidth: 160 }}>
-          <span>Date</span>
-          <input
-            className="input"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </label>
+        <div className="today-filters">
+          <label className="field">
+            <span>Month</span>
+            <select
+              className="select"
+              value={month}
+              onChange={(e) => applyMonth(e.target.value)}
+              aria-label="Month"
+            >
+              <option value="">Custom range</option>
+              {monthOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>From</span>
+            <input
+              className="input"
+              type="date"
+              value={from}
+              max={to}
+              onChange={(e) => onFromChange(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>To</span>
+            <input
+              className="input"
+              type="date"
+              value={to}
+              min={from}
+              onChange={(e) => onToChange(e.target.value)}
+            />
+          </label>
+        </div>
       </div>
 
       <div className="today-summary-grid">
@@ -137,7 +256,9 @@ export default function TodayPanel({ onError }) {
       {loading ? (
         <div className="empty-state panel">Loading bills…</div>
       ) : !bills.length ? (
-        <div className="empty-state panel">No settled bills for this date.</div>
+        <div className="empty-state panel">
+          No settled bills for {multiDay ? 'this range' : 'this date'}.
+        </div>
       ) : (
         <div className="panel today-bills">
           <table className="today-table">
@@ -148,7 +269,7 @@ export default function TodayPanel({ onError }) {
                 <th>Guest</th>
                 <th>Tender</th>
                 <th>Total</th>
-                <th>Time</th>
+                <th>{multiDay ? 'When' : 'Time'}</th>
                 <th />
               </tr>
             </thead>
@@ -180,7 +301,7 @@ export default function TodayPanel({ onError }) {
                         <div className="muted">−{money(bill.discountAmount)}</div>
                       ) : null}
                     </td>
-                    <td>{formatTime(bill.paidAt || bill.voidedAt)}</td>
+                    <td>{formatWhen(bill.paidAt || bill.voidedAt, multiDay)}</td>
                     <td>
                       <div className="today-row-actions">
                         <button

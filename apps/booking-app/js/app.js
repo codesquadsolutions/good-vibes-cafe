@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const C = window.CAFE, P = window.PIZZA, MENU = window.MENU, CATS = window.CATEGORIES, ADDON = window.SIZE_ADDON;
+  const C = window.CAFE, P = window.PIZZA, MENU = window.MENU, CATS = window.CATEGORIES;
   const PAIRS = window.PAIRS_BY_CAT || {};
   const root = document.getElementById('app');
   const SHARED_KEY = 'gvc.v1';
@@ -20,6 +20,7 @@
     name: '',
     phone: '',
     address: '',
+    customerNote: '',
     counter: 356,
     sessionId: null,
     sessionCode: null,
@@ -157,6 +158,7 @@
       phone: remote.customerPhone,
       table: remote.tableNumber,
       address: remote.address || '',
+      customerNote: remote.customerNote || '',
       status: remote.status,
       cancelledAt: remote.cancelledAt ? Date.parse(remote.cancelledAt) : null,
       sessionId: remote.sessionId || (remote.session && remote.session.id) || null,
@@ -332,18 +334,17 @@
   }
 
   function upsellUnitPrice(m) {
-    return m.price + (m.sizes ? ADDON.M : 0);
+    return m.price;
   }
 
   function quickAddUpsellLine(m) {
     if (!upsellEligible(m)) return false;
-    const size = m.sizes ? 'M' : '';
     addLine({
-      key: m.id + (size ? '|' + size : ''),
+      key: m.id,
       kind: 'item',
       itemId: m.id,
       name: m.name,
-      desc: m.sizes ? 'Medium' : '',
+      desc: '',
       emoji: m.emoji,
       price: upsellUnitPrice(m),
       qty: 1,
@@ -375,7 +376,7 @@
         <div class="upsell-item">
           <div class="upsell-em">${m.emoji}</div>
           <div class="upsell-info">
-            <div class="upsell-name">${esc(m.name)}${m.sizes ? '<span class="upsell-size"> · M</span>' : ''}</div>
+            <div class="upsell-name">${esc(m.name)}</div>
             <div class="upsell-desc">${esc(m.desc)}</div>
             <div class="upsell-price">${money(price)}</div>
           </div>
@@ -581,12 +582,12 @@
           if (showBuild) {
             items += `<button class="build-card" data-build="">
               <div class="pz">${Pizza.svg({ mozzarella: 1, pepperoni: 1, olives: 1, basil: 1, tomato: 1 }, { baked: true })}</div>
-              <div><h3>Build your <span class="accent" style="font-style:italic">pizza</span></h3><p>Pick your size, tap on toppings, watch it bake.</p>
+              <div><h3>Make your <span class="accent" style="font-style:italic">own pizza</span></h3><p>Pick toppings, watch it bake.</p>
               <span class="go">Start building ${I.arrow}</span></div></button><div style="height:10px"></div>`;
           }
           pres.forEach(p => {
             const price = pizzaPrice(p.size, p.toppings);
-            items += itemHtml({ id: 'pz-' + p.id, name: p.name + ' pizza', desc: p.desc + ' \u00B7 Medium', emoji: p.emoji, price, veg: true, preset: p.id });
+            items += itemHtml({ id: 'pz-' + p.id, name: p.name + ' pizza', desc: p.desc + ' \u00B7 Large', emoji: p.emoji, price, veg: true, preset: p.id });
           });
         } else {
           MENU.filter(m => m.cat === c.id && (!q || (m.name + ' ' + m.desc).toLowerCase().includes(q))).forEach(m => {
@@ -635,9 +636,7 @@
       if (!p) return id;
       return 'pizza|' + p.size + '|' + JSON.stringify(Object.keys(p.toppings).sort().map(i => [i, p.toppings[i]]));
     }
-    const m = MENU.find(x => x.id === id);
-    if (!m) return id;
-    return m.sizes ? m.id + '|M' : m.id;
+    return id;
   }
 
   function cartQtyForMenuId(id) {
@@ -647,7 +646,7 @@
 
   function displayPrice(m) {
     if (m.preset) return m.price;
-    return m.sizes ? m.price + ADDON.M : m.price;
+    return m.price;
   }
 
   function itemControlsHtml(m, held) {
@@ -658,7 +657,7 @@
     if (qty > 0) {
       return `<div class="stepper item-stepper" role="group" aria-label="Quantity for ${esc(m.name)}">
         <button type="button" data-q="-1" data-mid="${m.id}" aria-label="Less ${esc(m.name)}">${I.minus}</button>
-        <span>${qty}</span>
+        <span aria-live="polite">${qty}</span>
         <button type="button" data-q="1" data-mid="${m.id}" aria-label="More ${esc(m.name)}">${I.plus}</button>
       </div>`;
     }
@@ -706,13 +705,12 @@
     if (isHeld(id)) return toast('That item is 86\'d right now');
     const m = MENU.find(x => x.id === id);
     if (!m) return;
-    const size = m.sizes ? 'M' : '';
     addLine({
       key: lineKeyForMenuId(id),
       kind: 'item',
       itemId: id,
       name: m.name,
-      desc: m.sizes ? 'Medium' : '',
+      desc: '',
       emoji: m.emoji,
       price: displayPrice(m),
       qty: 1,
@@ -787,7 +785,7 @@
 
   function pageBuild(presetId) {
     const preset = P.presets.find(p => p.id === presetId);
-    const B = { size: preset ? preset.size : 'M', t: preset ? Object.assign({}, preset.toppings) : {}, phase: 'edit', delta: 0, prev: {}, msg: '' };
+    const B = { size: 'L', t: preset ? Object.assign({}, preset.toppings) : {}, phase: 'edit', delta: 0, prev: {}, msg: '' };
     let timers = [];
     const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); };
 
@@ -797,8 +795,7 @@
     const el = mount(
       `<div class="builder">
         ${topbar(backBtn, brand, `<button class="icon-btn" data-act="reset" aria-label="Start over">${I.reset}</button>${bagBtn()}`)}
-        <div class="head"><h1 class="title">Build your <em>pizza</em></h1>
-          <div class="size-toggle" id="sz">${['S', 'M', 'L'].map(s => `<button data-s="${s}">${s}</button>`).join('')}</div></div>
+        <div class="head"><h1 class="title">Make your <em>own pizza</em></h1></div>
         <div class="stage" id="stage">
           <div class="fire"><div class="glow"></div><div class="flames">${flames}</div>${embers}</div>
           <div class="plate"></div><div class="pizza-wrap" id="pz"></div>
@@ -814,7 +811,6 @@
     );
 
     const stage = $('#stage', el), pz = $('#pz', el), hint = $('#hint', el), tops = $('#tops', el), cta = $('#cta');
-    const sz = $('#sz', el);
 
     function refreshPizza() {
       pz.innerHTML = Pizza.svg(B.t, { prev: B.prev, baked: B.phase === 'done' || B.phase === 'added' });
@@ -824,8 +820,6 @@
     function refreshToppings() {
       const locked = B.phase !== 'edit';
       tops.classList.toggle('locked', locked);
-      sz.classList.toggle('lock', locked);
-      $$('button', sz).forEach(b => b.classList.toggle('on', b.dataset.s === B.size));
       $$('.topping', tops).forEach(n => {
         const id = n.dataset.id, c = B.t[id] || 0, cnt = $('.cnt', n);
         n.classList.toggle('on', c > 0);
@@ -926,10 +920,6 @@
         if (act.dataset.act === 'reset') { if (B.phase === 'baking') return; return another(); }
         if (act.dataset.act === 'another') return another();
         return handleAct(act.dataset.act);
-      }
-      const s = e.target.closest('[data-s]');
-      if (s && sz.contains(s) && B.phase === 'edit') {
-        B.size = s.dataset.s; B.delta = 0; refreshAll(); return;
       }
       const minus = e.target.closest('[data-minus]');
       if (minus && B.phase === 'edit') return change(minus.closest('.topping').dataset.id, -1);
@@ -1049,6 +1039,7 @@
         <div class="field"><label for="f-phone">Phone</label><input class="input" id="f-phone" type="tel" inputmode="tel" placeholder="10-digit mobile number" autocomplete="tel" value="${esc(S.phone)}"></div>
         ${S.mode === 'dine' && S.table ? `<div class="field"><label>Table</label><div class="input locked-input">Table ${S.table}</div></div>` : ''}
         ${S.mode === 'delivery' ? `<div class="field"><label for="f-addr">Delivery address</label><input class="input" id="f-addr" placeholder="House no., street, landmark" autocomplete="street-address" value="${esc(S.address)}"></div>` : ''}
+        <div class="field"><label for="f-note">Note / special instructions <span class="opt">(optional)</span></label><textarea class="input area" id="f-note" rows="2" maxlength="400" placeholder="e.g. less spicy, no onion, extra napkins">${esc(S.customerNote || '')}</textarea></div>
         <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter${S.mode === 'dine' ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.</p>
         <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartTotal())}</span></div><div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
       </div>`;
@@ -1106,6 +1097,7 @@
       if (id === 'f-name') S.name = e.target.value;
       if (id === 'f-phone') S.phone = e.target.value;
       if (id === 'f-addr') S.address = e.target.value;
+      if (id === 'f-note') S.customerNote = e.target.value;
       save();
     });
     function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
@@ -1148,6 +1140,7 @@
         customerPhone: digits,
         tableNumber: S.mode === 'dine' ? S.table : null,
         address: S.mode === 'delivery' ? S.address.trim() : null,
+        customerNote: (S.customerNote || '').trim() || null,
         items: S.cart.map((l) => ({
           name: l.name,
           description: l.desc || null,
@@ -1177,6 +1170,7 @@
         S.counter = Math.max(S.counter, order.no);
         upsertLocalOrder(order);
         S.cart = [];
+        S.customerNote = '';
         save();
         if (navigator.vibrate) navigator.vibrate(40);
         if (order.mode === 'dine' && (S.sessionCode || order.sessionCode)) {
@@ -1207,6 +1201,9 @@
     const steps = ['sent', 'preparing', 'ready'];
     const receipt = o.items.map(l => `
       <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
+    const noteBlock = o.customerNote
+      ? `<div class="receipt-note"><span>Note</span><p>${esc(o.customerNote)}</p></div>`
+      : '';
 
     const el = mount(
       `<div class="track">
@@ -1220,7 +1217,7 @@
         <div class="steps" id="t-steps">${steps.map(s => `<div class="s" data-s="${s}"><div class="bar"></div>${STATUS_LABEL[s]}</div>`).join('')}</div>
         <button class="notify" id="t-notify"></button>
         <div class="cancelbox" id="t-cancel"></div>
-        <div class="receipt">${receipt}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
+        <div class="receipt">${receipt}${noteBlock}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
         <div class="meta"><span>${esc(o.name)}</span><span>+91 ${esc(o.phone)}</span><span>${{ pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' }[o.mode]}</span></div>
       </div>`,
       '', { nav: 'order' }

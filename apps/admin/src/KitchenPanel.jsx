@@ -143,6 +143,13 @@ function TicketCard({ order, onBump, busyId, menuOpen, onToggleMenu, onCloseMenu
         </div>
       </div>
 
+      {order.customerNote ? (
+        <div className="ticket-note">
+          <span>Note</span>
+          <p>{order.customerNote}</p>
+        </div>
+      ) : null}
+
       <ul className="ticket-items">
         {order.items.map((item) => (
           <li key={item.id}>

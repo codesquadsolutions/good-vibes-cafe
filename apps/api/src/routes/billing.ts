@@ -51,6 +51,7 @@ const takeawaySchema = z.object({
   customerName: z.string().trim().max(80).optional().nullable(),
   customerPhone: phoneSchema,
   discountPercent: z.coerce.number().min(0).max(100).optional().default(0),
+  tipAmount: z.coerce.number().int().min(0).max(99999).optional().default(0),
   paymentMethod: z.enum(['cash', 'upi', 'card', 'CASH', 'UPI', 'CARD']),
   paymentReference: z.string().trim().max(80).optional().nullable(),
   items: z.array(cartLineSchema).min(1).max(40),
@@ -58,6 +59,7 @@ const takeawaySchema = z.object({
 
 const settleSchema = z.object({
   discountPercent: z.coerce.number().min(0).max(100).optional().default(0),
+  tipAmount: z.coerce.number().int().min(0).max(99999).optional().default(0),
   paymentMethod: z.enum(['cash', 'upi', 'card', 'CASH', 'UPI', 'CARD']),
   paymentReference: z.string().trim().max(80).optional().nullable(),
   customerName: z.string().trim().max(80).optional().nullable(),
@@ -527,6 +529,7 @@ router.post('/takeaway', async (req, res, next) => {
     const lines = await resolveCartItems(data.items);
     const totals = toRupeeTotals(
       calcOrderTotalsWithPercent(toLineInputs(lines), data.discountPercent),
+      data.tipAmount,
     );
     const now = new Date();
 
@@ -547,6 +550,7 @@ router.post('/takeaway', async (req, res, next) => {
               billNo,
               discountPercent: data.discountPercent,
               discountAmount: totals.discountAmount,
+              tipAmount: totals.tipAmount,
               taxable: totals.taxable,
               cgst: totals.cgst,
               sgst: totals.sgst,
@@ -637,6 +641,7 @@ router.post('/sessions/:id/settle', async (req, res, next) => {
 
     const totals = toRupeeTotals(
       calcOrderTotalsWithPercent(toLineInputs(billLines), data.discountPercent),
+      data.tipAmount,
     );
     const now = new Date();
 
@@ -649,6 +654,7 @@ router.post('/sessions/:id/settle', async (req, res, next) => {
           billNo,
           discountPercent: data.discountPercent,
           discountAmount: totals.discountAmount,
+          tipAmount: totals.tipAmount,
           taxable: totals.taxable,
           cgst: totals.cgst,
           sgst: totals.sgst,
@@ -764,21 +770,34 @@ router.patch('/sessions/:id/payment', async (req, res, next) => {
 
 router.get('/today', async (req, res, next) => {
   try {
-    const date = String(req.query.date || cafeToday()).slice(0, 10);
-    const start = startOfCafeDayUtc(date);
-    const dayEnd = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
+    const today = cafeToday();
+    const legacyDate = String(req.query.date || '').slice(0, 10);
+    let from = String(req.query.from || legacyDate || today).slice(0, 10);
+    let to = String(req.query.to || legacyDate || today).slice(0, 10);
+    if (!ymdRe.test(from)) from = today;
+    if (!ymdRe.test(to)) to = today;
+    if (from > to) {
+      const swap = from;
+      from = to;
+      to = swap;
+    }
+
+    const start = startOfCafeDayUtc(from);
+    // Inclusive end date → exclusive upper bound (next cafe day)
+    const rangeEnd = new Date(startOfCafeDayUtc(to).getTime() + 24 * 60 * 60 * 1000);
 
     const sessions = await prisma.tableSession.findMany({
       where: {
         OR: [
-          { paidAt: { gte: start, lt: dayEnd } },
-          { voidedAt: { gte: start, lt: dayEnd } },
+          { paidAt: { gte: start, lt: rangeEnd } },
+          { voidedAt: { gte: start, lt: rangeEnd } },
         ],
         status: { in: [TableSessionStatus.PAID, TableSessionStatus.CLOSED, TableSessionStatus.VOIDED] },
       },
       include: billingSessionInclude,
       orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
-      take: 500,
+      take: 2000,
     });
 
     let revenue = 0;
@@ -804,7 +823,9 @@ router.get('/today', async (req, res, next) => {
     }
 
     res.json({
-      date,
+      date: from === to ? from : undefined,
+      from,
+      to,
       shop: shopConfig(),
       summary: {
         revenue,

@@ -370,6 +370,12 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                     <div className="muted">
                       {formatTime(ticket.createdAt)} · {money(ticket.total)}
                     </div>
+                    {ticket.customerNote ? (
+                      <div className="order-detail-note compact">
+                        <span>Guest note</span>
+                        <p>{ticket.customerNote}</p>
+                      </div>
+                    ) : null}
                     <div className="order-detail-round-actions">
                       <button
                         type="button"
@@ -414,6 +420,13 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                   </li>
                 ))}
               </ul>
+            </div>
+          ) : null}
+
+          {!isSession && selected.order.customerNote ? (
+            <div className="order-detail-note">
+              <span>Guest note</span>
+              <p>{selected.order.customerNote}</p>
             </div>
           ) : null}
 

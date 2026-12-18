@@ -222,6 +222,7 @@ const EMPTY_MENU_ITEM_FORM = {
   note: '',
   sortOrder: 0,
   active: true,
+  available: true,
   gstRate: 5,
   priceIncludesGst: true,
   hsn: '',
@@ -1181,6 +1182,7 @@ export default function App() {
       note: item.note || '',
       sortOrder: item.sortOrder ?? 0,
       active: item.active !== false,
+      available: item.available !== false,
       gstRate: item.gstRate ?? 5,
       priceIncludesGst: item.priceIncludesGst !== false,
       hsn: item.hsn || '',
@@ -1207,6 +1209,7 @@ export default function App() {
         note: menuItemForm.note.trim() || null,
         sortOrder: Number(menuItemForm.sortOrder) || 0,
         active: Boolean(menuItemForm.active),
+        available: Boolean(menuItemForm.available),
         gstRate: Number(menuItemForm.gstRate) || 5,
         priceIncludesGst: Boolean(menuItemForm.priceIncludesGst),
         hsn: String(menuItemForm.hsn || '').trim() || null,
@@ -1249,10 +1252,21 @@ export default function App() {
 
   const handleToggleMenuItemAvailable = async (item) => {
     try {
-      await adminApi.updateMenuItem(item.id, { available: item.available === false });
-      await loadAll();
+      const nextAvailable = item.available === false;
+      await adminApi.updateMenuItem(item.id, { available: nextAvailable });
+      setMenuCategories((prev) =>
+        prev.map((cat) => ({
+          ...cat,
+          items: (cat.items || []).map((row) =>
+            row.id === item.id ? { ...row, available: nextAvailable } : row,
+          ),
+        })),
+      );
+      if (editingMenuItemId === item.id) {
+        setMenuItemForm((prev) => ({ ...prev, available: nextAvailable }));
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update 86 status');
+      setError(err instanceof Error ? err.message : 'Could not update availability');
     }
   };
 
@@ -3322,6 +3336,14 @@ export default function App() {
                       <label className="check-pill">
                         <input
                           type="checkbox"
+                          checked={menuItemForm.available}
+                          onChange={(e) => updateMenuItemField('available', e.target.checked)}
+                        />
+                        Available to order
+                      </label>
+                      <label className="check-pill">
+                        <input
+                          type="checkbox"
                           checked={menuItemForm.priceIncludesGst}
                           onChange={(e) => updateMenuItemField('priceIncludesGst', e.target.checked)}
                         />
@@ -3449,8 +3471,10 @@ export default function App() {
                               : 'No items in this category yet.'}
                           </p>
                         ) : (
-                          filteredMenuItems.map((item) => (
-                            <div className="table-row" key={item.id}>
+                          filteredMenuItems.map((item) => {
+                            const isAvailable = item.available !== false;
+                            return (
+                            <div className={`table-row${isAvailable ? '' : ' is-unavailable'}`} key={item.id}>
                               <div className="table-row-main">
                                 <div className="table-row-primary">
                                   <strong className="serif">{item.name}</strong>
@@ -3462,12 +3486,34 @@ export default function App() {
                                     >
                                       {item.active === false ? 'Paused' : 'Active'}
                                     </span>
-                                    {item.available === false ? (
-                                      <span className="badge badge-CANCELLED">86’d</span>
-                                    ) : null}
+                                    <span
+                                      className={`badge ${isAvailable ? 'badge-CONFIRMED' : 'badge-CANCELLED'}`}
+                                    >
+                                      {isAvailable ? 'Available' : 'Unavailable'}
+                                    </span>
                                   </div>
                                 </div>
                                 <div className="table-row-actions">
+                                  <button
+                                    type="button"
+                                    className={`avail-switch${isAvailable ? ' on' : ''}`}
+                                    role="switch"
+                                    aria-checked={isAvailable}
+                                    aria-label={
+                                      isAvailable
+                                        ? `Mark ${item.name} unavailable`
+                                        : `Mark ${item.name} available`
+                                    }
+                                    title={isAvailable ? 'Available — tap to 86' : 'Unavailable — tap to restore'}
+                                    onClick={() => handleToggleMenuItemAvailable(item)}
+                                  >
+                                    <span className="avail-switch-track" aria-hidden="true">
+                                      <span className="avail-switch-thumb" />
+                                    </span>
+                                    <span className="avail-switch-label">
+                                      {isAvailable ? 'Available' : 'Unavailable'}
+                                    </span>
+                                  </button>
                                   <button
                                     type="button"
                                     className="btn btn-outline btn-icon"
@@ -3476,19 +3522,6 @@ export default function App() {
                                     onClick={() => startEditMenuItem(item)}
                                   >
                                     <Pencil size={15} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-icon"
-                                    aria-label={
-                                      item.available === false
-                                        ? `Mark ${item.name} available`
-                                        : `86 ${item.name}`
-                                    }
-                                    title={item.available === false ? 'Mark available' : '86 (sold out)'}
-                                    onClick={() => handleToggleMenuItemAvailable(item)}
-                                  >
-                                    <Ban size={15} />
                                   </button>
                                   <button
                                     type="button"
@@ -3515,7 +3548,8 @@ export default function App() {
                                 </div>
                               </div>
                             </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     </div>

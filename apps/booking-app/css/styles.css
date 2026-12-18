@@ -189,12 +189,13 @@ h1.title, .title {
 .add-btn svg { width: 18px; height: 18px; }
 .add-btn.in { background: var(--card2); box-shadow: none; font-weight: 800; font-size: 13px; }
 .item-stepper {
-  flex: none; height: 38px; border-radius: 12px; background: var(--card2);
-  border-color: var(--line);
+  flex: none; height: 38px; border-radius: 12px;
+  background: var(--orange); border-color: transparent;
+  box-shadow: 0 6px 16px rgba(255, 90, 20, .35);
 }
-.item-stepper button { width: 34px; color: var(--text); }
-.item-stepper button:active { background: rgba(255, 255, 255, .06); }
-.item-stepper span { min-width: 20px; font-size: 14px; }
+.item-stepper button { width: 34px; color: #fff; }
+.item-stepper button:active { background: rgba(0, 0, 0, .12); }
+.item-stepper span { min-width: 20px; font-size: 14px; color: #fff; font-weight: 800; }
 .empty { text-align: center; color: var(--mute); padding: 40px 20px; font-size: 14px; }
 .empty .big { font-size: 42px; margin-bottom: 6px; }
 
@@ -350,6 +351,10 @@ h1.title, .title {
 .input {
   width: 100%; height: 48px; border-radius: 13px; padding: 0 14px; background: var(--card); border: 1px solid var(--line); outline: 0; font-size: 15px; transition: border-color .15s;
 }
+textarea.input.area {
+  height: auto; min-height: 72px; padding: 12px 14px; resize: vertical; line-height: 1.4; font-family: inherit;
+}
+.field label .opt { font-weight: 500; color: #5e6e8c; text-transform: none; letter-spacing: 0; }
 .input:focus { border-color: var(--orange2); }
 .input.err { border-color: #ff5757; animation: shake .3s; }
 .input::placeholder { color: #5e6e8c; }
@@ -400,6 +405,28 @@ select.input option { background: var(--card); }
 .receipt .ds { font-size: 12px; color: var(--mute); margin-top: 3px; line-height: 1.4; }
 .receipt .p { font-weight: 700; color: var(--amber); font-size: 14px; }
 .receipt .foot { display: flex; justify-content: space-between; padding: 13px 0 15px; border-top: 1px dashed var(--line); font-weight: 800; }
+.receipt-note {
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 170, 70, 0.08);
+  border: 1px solid rgba(255, 170, 70, 0.18);
+}
+.receipt-note span {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mute);
+  margin-bottom: 4px;
+}
+.receipt-note p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
 .meta { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .meta span { font-size: 12px; padding: 6px 11px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: #cdd5e5; }
 

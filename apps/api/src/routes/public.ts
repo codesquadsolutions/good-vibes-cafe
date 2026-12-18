@@ -137,6 +137,7 @@ const createFoodOrderSchema = z.object({
     .refine((v) => v.length === 10, 'Enter a valid 10-digit phone number'),
   tableNumber: z.coerce.number().int().min(1).max(99).optional().nullable(),
   address: z.string().trim().max(300).optional().nullable(),
+  customerNote: z.string().trim().max(400).optional().nullable(),
   items: z.array(createFoodOrderItemSchema).min(1).max(40),
 });
 
@@ -223,6 +224,7 @@ router.post('/orders', async (req, res, next) => {
           customerPhone: data.customerPhone,
           tableNumber: mode === 'DINE' ? data.tableNumber ?? null : null,
           address: mode === 'DELIVERY' ? String(data.address || '').trim() : null,
+          customerNote: String(data.customerNote || '').trim() || null,
           total,
           sessionId,
           round,

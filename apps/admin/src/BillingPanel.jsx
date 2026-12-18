@@ -11,9 +11,10 @@ function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 }
 
-function calcPreview(lines, discountPercent) {
+function calcPreview(lines, discountPercent, tipAmount = 0) {
   const gross = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
   const discount = Math.round((gross * Math.max(0, Math.min(100, discountPercent || 0))) / 100);
+  const tip = Math.max(0, Math.round(Number(tipAmount) || 0));
   const taxableParts = lines.map((l) => {
     const base = l.quantity * l.unitPrice;
     const rate = (l.gstRate ?? 5) / 100;
@@ -30,14 +31,16 @@ function calcPreview(lines, discountPercent) {
   return {
     gross,
     discount,
+    tip,
     taxable,
     cgst: Math.round(tax / 2),
     sgst: Math.round(tax / 2),
-    payable: Math.max(0, gross - discount),
+    payable: Math.max(0, gross - discount) + tip,
   };
 }
 
 const DISCOUNT_PRESETS = [0, 5, 10, 15];
+const TIP_PRESETS = [0, 20, 50, 100];
 
 export default function BillingPanel({ onError, settleSessionId = null, onSettled }) {
   const [mode, setMode] = useState('dine_in');
@@ -50,6 +53,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [selectedTabId, setSelectedTabId] = useState(settleSessionId || '');
   const [newTableId, setNewTableId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
+  const [tipAmount, setTipAmount] = useState(0);
+  const [tipCustom, setTipCustom] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [upiRef, setUpiRef] = useState('');
@@ -100,6 +105,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setCustomerName(selectedTab.customerName || '');
     setCustomerPhone(selectedTab.customerPhone || '');
     setDiscountPercent(selectedTab.discountPercent || 0);
+    setTipAmount(selectedTab.tipAmount || 0);
+    setTipCustom(selectedTab.tipAmount > 0 && !TIP_PRESETS.includes(selectedTab.tipAmount));
   }, [selectedTab?.id]);
 
   const products = useMemo(() => {
@@ -168,8 +175,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   const activeLines = mode === 'takeaway' ? cart : dineLines;
   const preview = useMemo(
-    () => calcPreview(activeLines, discountPercent),
-    [activeLines, discountPercent],
+    () => calcPreview(activeLines, discountPercent, tipAmount),
+    [activeLines, discountPercent, tipAmount],
   );
   const stagingPreview = useMemo(() => calcPreview(cart, 0), [cart]);
 
@@ -277,6 +284,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const clearSale = () => {
     setCart([]);
     setDiscountPercent(0);
+    setTipAmount(0);
+    setTipCustom(false);
     setCustomerName('');
     setCustomerPhone('');
     setUpiRef('');
@@ -315,6 +324,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           customerName: customerName.trim() || null,
           customerPhone: customerPhone.trim() || null,
           discountPercent,
+          tipAmount,
           paymentMethod,
           paymentReference: paymentMethod === 'upi' ? upiRef.trim() || upiId : null,
           items: cart.map((l) => ({
@@ -333,6 +343,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
         }
         result = await adminApi.billingSettle(selectedTabId, {
           discountPercent,
+          tipAmount,
           paymentMethod,
           paymentReference: paymentMethod === 'upi' ? upiRef.trim() || upiId : null,
           customerName: customerName.trim() || null,
@@ -656,8 +667,12 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               <span>{money(preview.taxable)}</span>
             </div>
             <div>
-              <span>CGST + SGST</span>
-              <span>{money(preview.cgst + preview.sgst)}</span>
+              <span>CGST</span>
+              <span>{money(preview.cgst)}</span>
+            </div>
+            <div>
+              <span>SGST</span>
+              <span>{money(preview.sgst)}</span>
             </div>
             {preview.discount > 0 ? (
               <div>
@@ -665,6 +680,50 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                 <span>-{money(preview.discount)}</span>
               </div>
             ) : null}
+            <div className="billing-tip-block">
+              <span>Tip</span>
+              <div className="billing-tip-presets" role="group" aria-label="Tip amount">
+                {TIP_PRESETS.map((amount) => (
+                  <button
+                    key={amount}
+                    type="button"
+                    className={`billing-tip-chip${!tipCustom && tipAmount === amount ? ' active' : ''}`}
+                    onClick={() => {
+                      setTipCustom(false);
+                      setTipAmount(amount);
+                    }}
+                  >
+                    {amount === 0 ? 'None' : money(amount)}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`billing-tip-chip${tipCustom ? ' active' : ''}`}
+                  onClick={() => setTipCustom(true)}
+                >
+                  Custom
+                </button>
+              </div>
+              {tipCustom ? (
+                <label className="billing-tip-custom">
+                  <span className="sr-only">Custom tip</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    max="99999"
+                    inputMode="numeric"
+                    value={tipAmount || ''}
+                    placeholder="₹"
+                    onChange={(e) => {
+                      const next = Math.max(0, Math.min(99999, Math.round(Number(e.target.value) || 0)));
+                      setTipAmount(next);
+                    }}
+                  />
+                </label>
+              ) : null}
+              {preview.tip > 0 ? <span className="billing-tip-value">+{money(preview.tip)}</span> : null}
+            </div>
             <div className="billing-payable">
               <span>Payable</span>
               <strong>{money(preview.payable)}</strong>

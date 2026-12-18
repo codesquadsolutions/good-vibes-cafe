@@ -215,9 +215,12 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
-  billingToday: (date) => {
-    const q = date ? `?date=${encodeURIComponent(date)}` : '';
-    return request(`/api/admin/billing/today${q}`);
+  billingToday: (from, to) => {
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to || from);
+    const q = params.toString();
+    return request(`/api/admin/billing/today${q ? `?${q}` : ''}`);
   },
   billingBill: (id) => request(`/api/admin/billing/sessions/${id}/bill`),
 };

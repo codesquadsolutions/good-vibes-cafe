@@ -213,6 +213,11 @@ export function printSettledBill(bill) {
       ? `<div class="row"><span>Discount</span><span>-${esc(money(bill.discountAmount))}</span></div>`
       : '';
 
+  const tipHtml =
+    Number(bill.tipAmount || 0) > 0
+      ? `<div class="row"><span>Tip</span><span>${esc(money(bill.tipAmount))}</span></div>`
+      : '';
+
   const paidMethod = String(bill.payment?.method || '').toUpperCase() || 'COUNTER';
   const upiId = shop.upiId || '';
   const paidRef =
@@ -257,6 +262,7 @@ export function printSettledBill(bill) {
     <div class="row"><span>CGST</span><span>${esc(money(bill.cgst))}</span></div>
     <div class="row"><span>SGST</span><span>${esc(money(bill.sgst))}</span></div>
     ${discountHtml}
+    ${tipHtml}
     <div class="row total"><span>Total</span><span>${esc(money(bill.payableTotal))}</span></div>
     <div class="row"><span>Paid by</span><span>${esc(paid)}</span></div>
     <div class="thanks">Thank you · Visit again</div>
@@ -295,6 +301,7 @@ export function printKitchenTicket(order) {
       order.customerPhone ? `Phone: +91 ${order.customerPhone}` : '',
       order.session?.code ? `Tab: ${order.session.code}` : '',
       order.address ? `Address: ${order.address}` : '',
+      order.customerNote ? `Note: ${order.customerNote}` : '',
     ],
     lines: (order.items || []).map((item) => ({
       name: item.name,

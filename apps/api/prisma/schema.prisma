@@ -222,6 +222,7 @@ model TableSession {
   billNo           String?            @unique @map("bill_no")
   discountPercent  Float              @default(0) @map("discount_percent")
   discountAmount   Int                @default(0) @map("discount_amount")
+  tipAmount        Int                @default(0) @map("tip_amount")
   taxable          Int                @default(0)
   cgst             Int                @default(0)
   sgst             Int                @default(0)
@@ -276,6 +277,7 @@ model FoodOrder {
   tableNumber   Int?            @map("table_number")
   address       String?
   total         Int
+  customerNote  String?         @map("customer_note")
   adminNotes    String?         @map("admin_notes")
   sessionId     String?         @map("session_id")
   session       TableSession?   @relation(fields: [sessionId], references: [id], onDelete: SetNull)
