@@ -77,6 +77,7 @@ export default function TodayPanel({ onError }) {
   const [summary, setSummary] = useState(null);
   const [bills, setBills] = useState([]);
   const [shop, setShop] = useState(null);
+  const [topItems, setTopItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
 
@@ -102,6 +103,7 @@ export default function TodayPanel({ onError }) {
       setSummary(res.summary || null);
       setBills(res.bills || []);
       setShop(res.shop || null);
+      setTopItems(res.topItems || []);
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not load summary');
     } finally {
@@ -252,6 +254,22 @@ export default function TodayPanel({ onError }) {
           <strong>{summary?.voids ?? 0}</strong>
         </article>
       </div>
+
+      {topItems.length > 0 && (
+        <div className="panel best-sellers">
+          <span className="kicker">Best sellers</span>
+          <ol>
+            {topItems.slice(0, 3).map((item, idx) => (
+              <li key={item.name} style={{ '--i': idx }}>
+                <span className="best-rank">{idx + 1}</span>
+                <span className="best-name">{item.name}</span>
+                <span className="best-qty">×{item.qty}</span>
+                <span className="best-rev">{money(item.revenue)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {loading ? (
         <div className="empty-state panel">Loading bills…</div>

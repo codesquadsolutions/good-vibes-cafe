@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
   Ban,
+  BarChart3,
+  Boxes,
   Building2,
   CalendarDays,
   Camera,
@@ -11,6 +13,8 @@ import {
   ClipboardList,
   Clock3,
   Eye,
+  FileSpreadsheet,
+  History,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -18,6 +22,7 @@ import {
   MessageCircle,
   Pause,
   Pencil,
+  Percent,
   Play,
   Plus,
   QrCode,
@@ -37,8 +42,15 @@ import { downloadTableQr, orderTableNumber } from './lib/tableQr';
 import BillingPanel from './BillingPanel';
 import EightySixPanel from './EightySixPanel';
 import FloorPanel from './FloorPanel';
+import GstPanel from './GstPanel';
+import HappyHourPanel from './HappyHourPanel';
+import InventoryPanel from './InventoryPanel';
 import KitchenPanel from './KitchenPanel';
+import LiveAlerts from './LiveAlerts';
+import MenuItemHistory from './MenuItemHistory';
 import OrdersPanel from './OrdersPanel';
+import ReportsPanel from './ReportsPanel';
+import StationHeatBadge from './StationHeatBadge';
 import TodayPanel from './TodayPanel';
 import UsersPanel from './UsersPanel';
 
@@ -56,6 +68,10 @@ const ALL_ADMIN_MENUS = [
   'spaces',
   'tables',
   'menu',
+  'inventory',
+  'happyhour',
+  'reports',
+  'gst',
   'offers',
   'users',
   'profile',
@@ -226,6 +242,9 @@ const EMPTY_MENU_ITEM_FORM = {
   gstRate: 5,
   priceIncludesGst: true,
   hsn: '',
+  catalogKey: '',
+  stockItemId: '',
+  stockPerUnit: 1,
 };
 
 function formatMenuPrice(price) {
@@ -609,6 +628,8 @@ export default function App() {
   const [editingMenuItemId, setEditingMenuItemId] = useState(null);
   const [menuItemForm, setMenuItemForm] = useState(EMPTY_MENU_ITEM_FORM);
   const [savingMenuItem, setSavingMenuItem] = useState(false);
+  const [stockOptions, setStockOptions] = useState([]);
+  const [historyItem, setHistoryItem] = useState(null);
   const [profileForm, setProfileForm] = useState({
     name: '',
     phone: '',
@@ -1186,11 +1207,22 @@ export default function App() {
       gstRate: item.gstRate ?? 5,
       priceIncludesGst: item.priceIncludesGst !== false,
       hsn: item.hsn || '',
+      catalogKey: item.catalogKey || '',
+      stockItemId: item.stockItemId || '',
+      stockPerUnit: item.stockPerUnit ?? 1,
     });
     setShowMenuCategoryForm(false);
     setEditingMenuCategoryId(null);
     setShowMenuItemForm(true);
   };
+
+  useEffect(() => {
+    if (!showMenuItemForm) return;
+    adminApi
+      .inventoryOptions()
+      .then((res) => setStockOptions(res.items || []))
+      .catch(() => setStockOptions([]));
+  }, [showMenuItemForm]);
 
   const updateMenuItemField = (field, value) => {
     setMenuItemForm((prev) => ({ ...prev, [field]: value }));
@@ -1213,6 +1245,9 @@ export default function App() {
         gstRate: Number(menuItemForm.gstRate) || 5,
         priceIncludesGst: Boolean(menuItemForm.priceIncludesGst),
         hsn: String(menuItemForm.hsn || '').trim() || null,
+        catalogKey: String(menuItemForm.catalogKey || '').trim() || null,
+        stockItemId: menuItemForm.stockItemId || null,
+        stockPerUnit: Number(menuItemForm.stockPerUnit) > 0 ? Number(menuItemForm.stockPerUnit) : 1,
       };
       if (editingMenuItemId) {
         await adminApi.updateMenuItem(editingMenuItemId, payload);
@@ -1363,6 +1398,15 @@ export default function App() {
   };
 
   const attentionCount = useMemo(() => stats?.pendingCount ?? 0, [stats?.pendingCount]);
+  const lowStockCount = stats?.lowStockCount ?? 0;
+
+  const refreshStats = useCallback(async () => {
+    try {
+      setStats(await adminApi.stats());
+    } catch {
+      /* next poll will retry */
+    }
+  }, []);
 
   const filteredSpaces = useMemo(() => {
     const q = spaceSearch.trim().toLowerCase();
@@ -1431,6 +1475,19 @@ export default function App() {
     <div className="app-atmosphere">
       <RoomBackdrop />
       {booting && <BootIntro onDone={finishBoot} />}
+      <LiveAlerts
+        onActivity={refreshStats}
+        canSeeInventory={canAccessMenu(admin, 'inventory')}
+        onOpenInventory={() => goTab('inventory')}
+      />
+      {historyItem && (
+        <MenuItemHistory
+          item={historyItem}
+          categories={menuCategories}
+          stockOptions={stockOptions}
+          onClose={() => setHistoryItem(null)}
+        />
+      )}
       <div
         className={`dash-shell ${booting ? 'booting' : ''} ${railOpen ? 'rail-open' : 'rail-folded'}`}
         style={{ '--base': '1200ms' }}
@@ -1701,7 +1758,74 @@ export default function App() {
                   <span className="dock-link-label">Menu</span>
                 </button>
               )}
+              {canAccessMenu(admin, 'inventory') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'inventory' ? 'active' : ''}`}
+                  style={{ '--i': 11 }}
+                  data-dock
+                  data-tip="Inventory"
+                  aria-label="Inventory"
+                  aria-current={tab === 'inventory' ? 'page' : undefined}
+                  onClick={() => goTab('inventory')}
+                >
+                  <Boxes size={18} />
+                  <span className="dock-link-label">Inventory</span>
+                  {lowStockCount > 0 && <span className="dock-count">{lowStockCount}</span>}
+                </button>
+              )}
+              {canAccessMenu(admin, 'happyhour') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'happyhour' ? 'active' : ''}`}
+                  style={{ '--i': 12 }}
+                  data-dock
+                  data-tip="Happy Hour"
+                  aria-label="Happy Hour"
+                  aria-current={tab === 'happyhour' ? 'page' : undefined}
+                  onClick={() => goTab('happyhour')}
+                >
+                  <Percent size={18} />
+                  <span className="dock-link-label">Happy Hour</span>
+                </button>
+              )}
             </div>
+
+            {(canAccessMenu(admin, 'reports') || canAccessMenu(admin, 'gst')) && (
+              <div className="dock-section">
+                <div className="dock-label">Finance</div>
+                {canAccessMenu(admin, 'reports') && (
+                  <button
+                    type="button"
+                    className={`dock-link ${tab === 'reports' ? 'active' : ''}`}
+                    style={{ '--i': 13 }}
+                    data-dock
+                    data-tip="Reports"
+                    aria-label="Reports"
+                    aria-current={tab === 'reports' ? 'page' : undefined}
+                    onClick={() => goTab('reports')}
+                  >
+                    <BarChart3 size={18} />
+                    <span className="dock-link-label">Reports</span>
+                  </button>
+                )}
+                {canAccessMenu(admin, 'gst') && (
+                  <button
+                    type="button"
+                    className={`dock-link ${tab === 'gst' ? 'active' : ''}`}
+                    style={{ '--i': 14 }}
+                    data-dock
+                    data-tip="GST Pack"
+                    aria-label="GST Pack"
+                    aria-current={tab === 'gst' ? 'page' : undefined}
+                    onClick={() => goTab('gst')}
+                  >
+                    <FileSpreadsheet size={18} />
+                    <span className="dock-link-label">GST Pack</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="dock-section">
               <div className="dock-label">Growth</div>
@@ -1709,7 +1833,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'offers' ? 'active' : ''}`}
-                  style={{ '--i': 11 }}
+                  style={{ '--i': 15 }}
                   data-dock
                   data-tip="Offers"
                   aria-label="Offers & Ad ROI"
@@ -1724,7 +1848,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'users' ? 'active' : ''}`}
-                  style={{ '--i': 12 }}
+                  style={{ '--i': 16 }}
                   data-dock
                   data-tip="Users"
                   aria-label="User Management"
@@ -1739,7 +1863,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'profile' ? 'active' : ''}`}
-                  style={{ '--i': 13 }}
+                  style={{ '--i': 17 }}
                   data-dock
                   data-tip="Profile"
                   aria-label="Profile"
@@ -1824,6 +1948,31 @@ export default function App() {
 
           {tab === 'users' && canAccessMenu(admin, 'users') && (
             <UsersPanel currentAdmin={admin} onError={(message) => setError(message)} />
+          )}
+
+          {tab === 'inventory' && canAccessMenu(admin, 'inventory') && (
+            <InventoryPanel
+              onError={(message) => setError(message)}
+              onChanged={() => {
+                refreshStats();
+                adminApi
+                  .menuCategories()
+                  .then((res) => setMenuCategories(res.categories || []))
+                  .catch(() => {});
+              }}
+            />
+          )}
+
+          {tab === 'happyhour' && canAccessMenu(admin, 'happyhour') && (
+            <HappyHourPanel onError={(message) => setError(message)} />
+          )}
+
+          {tab === 'reports' && canAccessMenu(admin, 'reports') && (
+            <ReportsPanel onError={(message) => setError(message)} />
+          )}
+
+          {tab === 'gst' && canAccessMenu(admin, 'gst') && (
+            <GstPanel onError={(message) => setError(message)} />
           )}
 
           {tab === 'dashboard' && (
@@ -1994,6 +2143,29 @@ export default function App() {
                   </div>
                 </aside>
               </div>
+
+              {(canAccessMenu(admin, 'kitchen') || (stats?.floor?.waiterCalls ?? 0) > 0) && (
+                <div className="dash-live-strip">
+                  {canAccessMenu(admin, 'kitchen') && (
+                    <StationHeatBadge
+                      sent={stats?.kitchen?.sent ?? 0}
+                      preparing={stats?.kitchen?.preparing ?? 0}
+                      ready={stats?.kitchen?.ready ?? 0}
+                      onClick={() => goTab('kitchen')}
+                    />
+                  )}
+                  {(stats?.floor?.waiterCalls ?? 0) > 0 && (
+                    <span className="dash-live-chip warn">
+                      {stats.floor.waiterCalls} table{stats.floor.waiterCalls === 1 ? '' : 's'} calling staff
+                    </span>
+                  )}
+                  {lowStockCount > 0 && canAccessMenu(admin, 'inventory') && (
+                    <button type="button" className="dash-live-chip" onClick={() => goTab('inventory')}>
+                      <Boxes size={14} /> {lowStockCount} item{lowStockCount === 1 ? '' : 's'} low on stock
+                    </button>
+                  )}
+                </div>
+              )}
 
               <section className="floor-kpi-grid">
                 <button
@@ -3323,6 +3495,42 @@ export default function App() {
                           onChange={(e) => updateMenuItemField('note', e.target.value)}
                         />
                       </label>
+                      <label className="field field-span-2">
+                        <span>QR menu key (optional)</span>
+                        <input
+                          className="input"
+                          placeholder="e.g. cappuccino — links this item to the table QR menu"
+                          value={menuItemForm.catalogKey}
+                          onChange={(e) => updateMenuItemField('catalogKey', e.target.value.trim())}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Linked stock</span>
+                        <select
+                          className="select"
+                          value={menuItemForm.stockItemId}
+                          onChange={(e) => updateMenuItemField('stockItemId', e.target.value)}
+                        >
+                          <option value="">Not tracked</option>
+                          {stockOptions.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.onHand} {s.unit})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>Uses per serving</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0.001"
+                          step="0.001"
+                          disabled={!menuItemForm.stockItemId}
+                          value={menuItemForm.stockPerUnit}
+                          onChange={(e) => updateMenuItemField('stockPerUnit', e.target.value)}
+                        />
+                      </label>
                     </div>
                     <div className="check-row">
                       <label className="check-pill">
@@ -3491,6 +3699,19 @@ export default function App() {
                                     >
                                       {isAvailable ? 'Available' : 'Unavailable'}
                                     </span>
+                                    {item.catalogKey ? (
+                                      <span className="badge badge-soft" title="Linked to the table QR menu">
+                                        QR · {item.catalogKey}
+                                      </span>
+                                    ) : null}
+                                    {item.stockItem ? (
+                                      <span
+                                        className={`badge ${item.stockItem.onHand <= item.stockItem.reorderLevel ? 'badge-PENDING' : 'badge-soft'}`}
+                                        title="Linked stock on hand"
+                                      >
+                                        {item.stockItem.name}: {item.stockItem.onHand} {item.stockItem.unit}
+                                      </span>
+                                    ) : null}
                                   </div>
                                 </div>
                                 <div className="table-row-actions">
@@ -3522,6 +3743,15 @@ export default function App() {
                                     onClick={() => startEditMenuItem(item)}
                                   >
                                     <Pencil size={15} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-icon"
+                                    aria-label={`Edit history for ${item.name}`}
+                                    title="Edit history"
+                                    onClick={() => setHistoryItem(item)}
+                                  >
+                                    <History size={15} />
                                   </button>
                                   <button
                                     type="button"

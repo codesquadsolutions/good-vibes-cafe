@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.signAdminToken = signAdminToken;
 exports.adminAuthMiddleware = adminAuthMiddleware;
+exports.requireMenuAccess = requireMenuAccess;
 exports.requireUserManager = requireUserManager;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const adminAccess_1 = require("../lib/adminAccess");
@@ -27,6 +28,28 @@ function adminAuthMiddleware(req, res, next) {
     catch {
         return res.status(401).json({ error: 'Invalid or expired token' });
     }
+}
+/** Restrict a route to users who can open the given admin tab. */
+function requireMenuAccess(menu) {
+    return async (req, res, next) => {
+        const admin = req.admin;
+        if (!admin) {
+            return res.status(401).json({ error: 'Authentication required' });
+        }
+        try {
+            const row = await prisma_1.prisma.adminUser.findUnique({ where: { id: admin.sub } });
+            if (!row) {
+                return res.status(401).json({ error: 'Admin account no longer exists' });
+            }
+            if (!(0, adminAccess_1.canAccessMenu)(row.role, row.menuAccess, menu)) {
+                return res.status(403).json({ error: 'You do not have access to this section' });
+            }
+            return next();
+        }
+        catch (err) {
+            return next(err);
+        }
+    };
 }
 /** Restrict a route to OWNER or users with the users menu permission. */
 async function requireUserManager(req, res, next) {

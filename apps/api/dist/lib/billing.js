@@ -89,15 +89,17 @@ function toLineInputs(lines) {
         priceIncludesGst: line.priceIncludesGst !== false,
     }));
 }
-/** Whole-rupee snapshot for DB storage. */
-function toRupeeTotals(totals) {
+/** Whole-rupee snapshot for DB storage. Tip is added after discount. */
+function toRupeeTotals(totals, tipAmount = 0) {
+    const tip = roundRupee(Math.max(0, tipAmount || 0));
     return {
         taxable: roundRupee(totals.subtotal),
         cgst: roundRupee(totals.cgst),
         sgst: roundRupee(totals.sgst),
         discountAmount: roundRupee(totals.discount),
+        tipAmount: tip,
         grossTotal: roundRupee(totals.gross),
-        payableTotal: roundRupee(totals.total),
+        payableTotal: roundRupee(totals.total) + tip,
     };
 }
 function shopConfig() {
@@ -172,6 +174,7 @@ function billPayloadFromSession(session) {
         customerPhone: session.customerPhone,
         discountPercent: session.discountPercent,
         discountAmount: session.discountAmount,
+        tipAmount: session.tipAmount ?? 0,
         taxable: session.taxable,
         cgst: session.cgst,
         sgst: session.sgst,

@@ -29,6 +29,7 @@
 
   window.GVC_API = {
     base: API_BASE,
+    menu: () => request('/api/menu'),
     soldOut: () => request('/api/sold-out'),
     createOrder: (payload) =>
       request('/api/orders', { method: 'POST', body: JSON.stringify(payload) }),
@@ -44,5 +45,11 @@
       request('/api/sessions/' + encodeURIComponent(idOrCode) + '/request-bill', {
         method: 'POST',
       }),
+    happyHour: () => request('/api/happy-hour'),
+    callWaiter: (payload) =>
+      request('/api/waiter-calls', { method: 'POST', body: JSON.stringify(payload) }),
+    getWaiterCall: (id) => request('/api/waiter-calls/' + encodeURIComponent(id)),
+    cancelWaiterCall: (id) =>
+      request('/api/waiter-calls/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }),
   };
 })();

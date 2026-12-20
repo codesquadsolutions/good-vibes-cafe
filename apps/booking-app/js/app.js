@@ -24,6 +24,8 @@
     counter: 356,
     sessionId: null,
     sessionCode: null,
+    waiterCall: null,
+    visitTime: null,
   };
 
   function storageKeyFor(table) {
@@ -76,6 +78,56 @@
 
   let soldOut = new Set();
   const API = window.GVC_API;
+  const ADDONS = window.ADDONS_BY_CAT || {};
+
+  /* ---------------- happy hour ---------------- */
+  // Live rules from the API, biggest discount first. Cart lines keep the full price;
+  // the discount is shown here and applied again by the server when the order is placed.
+  let happyLive = [];
+  let happySig = '';
+
+  async function refreshHappyHour() {
+    if (!API || !API.happyHour) return false;
+    try {
+      const data = await API.happyHour();
+      happyLive = (data.live || []).slice().sort((a, b) => b.discountPercent - a.discountPercent);
+    } catch (e) {
+      return false;
+    }
+    const sig = happyLive.map((r) => r.id + ':' + r.discountPercent).join(',');
+    const changed = sig !== happySig;
+    happySig = sig;
+    return changed;
+  }
+
+  function dbCatFor(cat) {
+    const c = CATS.find((x) => x.id === cat);
+    return (c && c.dbCat) || null;
+  }
+
+  function happyRuleFor(cat) {
+    const slug = dbCatFor(cat);
+    for (const rule of happyLive) {
+      const cats = rule.categorySlugs || [];
+      if (!cats.length || (slug && cats.indexOf(slug) >= 0)) return rule;
+    }
+    return null;
+  }
+
+  function happyPrice(price, cat) {
+    const rule = happyRuleFor(cat);
+    if (!rule || !(price > 0)) return price;
+    return Math.round(price * (1 - rule.discountPercent / 100));
+  }
+
+  function lineCat(l) {
+    if (l.cat) return l.cat;
+    if (l.kind === 'pizza') return 'pizza';
+    const m = MENU.find((x) => x.id === l.itemId);
+    return m ? m.cat : null;
+  }
+
+  const linePrice = (l) => happyPrice(l.price, lineCat(l));
 
   // table from the QR / NFC sticker:  ?table=5&lock=1  (guests cannot change it)
   (function readTable() {
@@ -108,7 +160,6 @@
     if (!S.sessionCode) {
       S.table = null;
       S.tableLocked = false;
-      if (S.mode === 'dine') S.mode = 'pickup';
       save();
     } else if (S.table) {
       S.tableLocked = true;
@@ -116,11 +167,126 @@
     }
   })();
 
+  // Asked once per browser visit when the app is opened without a table QR
+  const MODE_PICKED_KEY = 'gvc.modePicked';
+  function modePicked() {
+    try { return sessionStorage.getItem(MODE_PICKED_KEY) === '1'; } catch (e) { return false; }
+  }
+  function markModePicked() {
+    try { sessionStorage.setItem(MODE_PICKED_KEY, '1'); } catch (e) { /* ignore */ }
+  }
+  function needsModeChoice() {
+    return !(S.tableLocked && S.table) && !modePicked();
+  }
+  /* ---------------- visit time: 'asap' or 'HH:MM' today ---------------- */
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const hhmmOf = (d) => pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  function dateOfHhmm(hhmm) {
+    const [h, m] = String(hhmm).split(':').map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    return d;
+  }
+  const fmtHhmm = (hhmm) => dateOfHhmm(hhmm).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  function visitTimeLabel(t) {
+    t = t === undefined ? S.visitTime : t;
+    if (!t) return '';
+    return t === 'asap' ? 'As soon as possible' : fmtHhmm(t);
+  }
+  /** Stale times (e.g. saved yesterday) must be picked again. */
+  function visitTimeOk(t) {
+    t = t === undefined ? S.visitTime : t;
+    if (t === 'asap') return true;
+    if (!/^\d{2}:\d{2}$/.test(t || '')) return false;
+    return dateOfHhmm(t).getTime() >= Date.now() - 5 * 60000;
+  }
+  const needsVisitTime = () => !(S.tableLocked && S.table) && (S.mode === 'dine' || S.mode === 'pickup');
+  function visitTimeNote() {
+    if (!needsVisitTime() || !visitTimeOk()) return '';
+    const when = S.visitTime === 'asap' ? 'ASAP' : fmtHhmm(S.visitTime);
+    return S.mode === 'dine' ? `Dine in · arriving ${when}` : `Pick up · ${when}`;
+  }
+
+  function openTimeSheet(mode, onDone) {
+    const slot = (mins) => {
+      const d = new Date(Date.now() + mins * 60000);
+      d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+      return hhmmOf(d);
+    };
+    const quick = [['asap', mode === 'dine' ? "I'm on my way" : 'As soon as possible', '~15 min'], [slot(30), 'In 30 min'], [slot(60), 'In 1 hour'], [slot(120), 'In 2 hours']];
+    let sel = S.mode === mode && visitTimeOk() ? S.visitTime : null;
+    const isQuick = (v) => quick.some((q) => q[0] === v);
+    openSheet(`<h3>${mode === 'dine' ? 'When will you arrive?' : 'When will you pick it up?'}</h3>
+      <p>${mode === 'dine' ? "We'll start cooking so it's fresh when you sit down." : "We'll have it ready at the counter by then."}</p>
+      <div class="time-quick">${quick.map(([v, label, sub]) => `<button type="button" class="time-opt${sel === v ? ' on' : ''}" data-time="${v}"><b>${label}</b><span>${sub || fmtHhmm(v)}</span></button>`).join('')}</div>
+      <label class="time-custom"><span>Or choose a time</span><input type="time" class="input" id="visit-time" min="${hhmmOf(new Date())}" value="${sel && sel !== 'asap' && !isQuick(sel) ? sel : ''}"></label>
+      <button type="button" class="cta live" id="time-go" style="justify-content:center;margin-top:16px">Continue</button>`, (ov) => {
+      const input = $('#visit-time', ov);
+      const mark = () => $$('.time-opt', ov).forEach((b) => b.classList.toggle('on', b.dataset.time === sel));
+      ov.addEventListener('click', (e) => {
+        const opt = e.target.closest('[data-time]');
+        if (opt) { sel = opt.dataset.time; input.value = ''; mark(); return; }
+        if (!e.target.closest('#time-go')) return;
+        if (!sel) { toast('Pick a time to continue'); return; }
+        if (!visitTimeOk(sel)) { input.classList.add('err'); toast('That time has already passed'); return; }
+        S.mode = mode;
+        S.visitTime = sel;
+        save();
+        closeOverlay();
+        if (onDone) onDone();
+      });
+      input.addEventListener('input', () => { input.classList.remove('err'); sel = input.value || null; mark(); });
+    });
+  }
+
+  /* ---------------- UPI prepay ---------------- */
+  const needsPrepay = () => !!C.upiId && needsVisitTime();
+  function upiLink(amount, note) {
+    const q = new URLSearchParams({ pa: C.upiId, pn: C.upiName || C.name, am: Number(amount).toFixed(2), cu: 'INR', tn: note });
+    return 'upi://pay?' + q.toString().replace(/\+/g, '%20').replace(/%40/g, '@');
+  }
+  function upiQrSvg(link) {
+    if (typeof window.qrcode !== 'function') return '';
+    const qr = window.qrcode(0, 'M');
+    qr.addData(link);
+    qr.make();
+    return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  }
+
+  function openPaySheet(amount, onPaid) {
+    const link = upiLink(amount, `${C.name} order - ${S.name.trim()}`.slice(0, 50));
+    openSheet(`<h3>Pay to confirm</h3>
+      <p>Prepay with UPI. Your order goes to the kitchen as soon as you confirm the payment.</p>
+      <div class="pay-amt">${money(amount)}</div>
+      <a class="cta live pay-app" href="${esc(link)}">Pay with UPI app</a>
+      <div class="pay-qr">${upiQrSvg(link)}</div>
+      <p class="pay-or">Or scan the code / pay to this UPI ID</p>
+      <div class="pay-vpa"><span>${esc(C.upiId)}</span><button type="button" id="pay-copy">Copy</button></div>
+      <div class="field" style="margin-top:16px"><label for="pay-utr">UPI reference no. (UTR) <span class="opt">(optional)</span></label><input class="input" id="pay-utr" inputmode="numeric" maxlength="12" placeholder="12-digit number from your UPI app"></div>
+      <button type="button" class="cta go" id="pay-done">${I.check}<span>I've paid · Place order</span></button>`, (ov) => {
+      const utr = $('#pay-utr', ov);
+      utr.addEventListener('input', () => { utr.classList.remove('err'); utr.value = utr.value.replace(/\D/g, ''); });
+      ov.addEventListener('click', async (e) => {
+        if (e.target.closest('#pay-copy')) {
+          try { await navigator.clipboard.writeText(C.upiId); toast('UPI ID copied'); } catch (err) { toast(C.upiId); }
+          return;
+        }
+        if (!e.target.closest('#pay-done')) return;
+        const ref = utr.value.trim();
+        if (ref && ref.length !== 12) { utr.classList.add('err'); toast('UTR is 12 digits, or leave it empty'); return; }
+        closeOverlay();
+        onPaid({ amount, utr: ref || null });
+      });
+    });
+  }
+
   function tableChipHtml() {
     if (S.tableLocked && S.table) {
       return `<span class="table-chip locked" title="Table set by your table QR"><i></i>Table ${S.table}</span>`;
     }
-    return `<span class="table-chip muted" title="Scan the QR on your table to dine in"><i></i>Scan table QR</span>`;
+    const label = MODE_LABEL[S.mode] || MODE_LABEL.pickup;
+    const when = needsVisitTime() && visitTimeOk() ? ` · ${S.visitTime === 'asap' ? 'ASAP' : fmtHhmm(S.visitTime)}` : '';
+    return `<button type="button" class="table-chip muted" data-act="start" title="Change how and when"><i></i>${label}${when} · change</button>`;
   }
 
   async function refreshSoldOut() {
@@ -228,7 +394,29 @@
   const $ = (sel, el) => (el || document).querySelector(sel);
   const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
   const cartCount = () => S.cart.reduce((n, l) => n + l.qty, 0);
-  const cartTotal = () => S.cart.reduce((n, l) => n + l.qty * l.price, 0);
+  const cartTotal = () => S.cart.reduce((n, l) => n + l.qty * linePrice(l), 0);
+  const cartFullTotal = () => S.cart.reduce((n, l) => n + l.qty * l.price, 0);
+
+  /** Price with a struck-through original while a happy hour applies. */
+  function priceHtml(full, cat, qty) {
+    qty = qty || 1;
+    const now = happyPrice(full, cat);
+    if (now === full) return money(full * qty);
+    return `<s class="was">${money(full * qty)}</s> <span class="hh-now">${money(now * qty)}</span>`;
+  }
+
+  function happyBannerHtml() {
+    if (!happyLive.length) return '';
+    const r = happyLive[0];
+    const cats = (r.categorySlugs || [])
+      .map((slug) => (CATS.find((c) => c.dbCat === slug) || {}).name)
+      .filter(Boolean);
+    const on = cats.length ? cats.join(', ') : 'the whole menu';
+    const [h, m] = String(r.endTime).split(':').map(Number);
+    const till = `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h >= 12 ? 'pm' : 'am'}`;
+    return `<div class="hh-banner" role="status"><span class="hh-burst" aria-hidden="true">${r.discountPercent}%<small>off</small></span>
+      <span class="hh-copy"><b>${esc(r.name || 'Happy hour')}</b><span>On ${esc(on)} till ${till}</span></span></div>`;
+  }
   const toppingById = id => P.toppings.find(t => t.id === id);
   const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
 
@@ -369,7 +557,7 @@
       return false;
     }
     const m = picks[0];
-    const price = upsellUnitPrice(m);
+    const price = happyPrice(upsellUnitPrice(m), m.cat);
     const o = openSheet(
       `<div class="upsell">
         <p class="upsell-kicker">Goes well with</p>
@@ -411,7 +599,7 @@
   }
 
   function upsellStripHtml(limit) {
-    limit = limit || 2;
+    limit = limit || 8;
     const triggers = [];
     const seenTrig = new Set();
     S.cart.forEach((l) => {
@@ -435,18 +623,70 @@
         picks.push(m);
       });
     });
+    if (picks.length && picks.length < 4) {
+      MENU.filter((m) => m.popular && upsellEligible(m) && !seen.has(m.id)).forEach((m) => {
+        if (picks.length >= limit) return;
+        seen.add(m.id);
+        picks.push(m);
+      });
+    }
     if (!picks.length) return '';
+    const card = (m, clone) => {
+      const price = happyPrice(upsellUnitPrice(m), m.cat);
+      const was = upsellUnitPrice(m);
+      return `<button class="upsell-card" type="button" data-upsell="${m.id}"${clone ? ' data-clone aria-hidden="true" tabindex="-1"' : ` aria-label="Add ${esc(m.name)}"`}>
+        <span class="upsell-img"><span class="upsell-emoji">${m.emoji}</span><span class="upsell-add">ADD <i>+</i></span></span>
+        <span class="upsell-nm">${m.veg ? '<span class="veg"></span>' : ''}<span>${esc(m.name)}</span></span>
+        <span class="upsell-pr">${money(price)}${price < was ? `<s>${money(was)}</s>` : ''}</span>
+      </button>`;
+    };
+    const cards = picks.map((m) => card(m)).join('');
+    const clones = picks.length >= 3 ? picks.map((m) => card(m, true)).join('') : '';
     return `<div class="upsell-strip">
       <div class="label">Complete your order</div>
-      <div class="upsell-chips">${picks.map((m) => {
-        const price = upsellUnitPrice(m);
-        return `<button class="upsell-chip" type="button" data-upsell="${m.id}">
-          <span class="em">${m.emoji}</span>
-          <span class="meta"><b>${esc(m.name)}</b><span>${money(price)}</span></span>
-          <span class="plus" aria-hidden="true">${I.plus}</span>
-        </button>`;
-      }).join('')}</div>
+      <div class="upsell-track">${cards}${clones}</div>
     </div>`;
+  }
+
+  let upsellRaf = 0;
+  function startUpsellMarquee() {
+    cancelAnimationFrame(upsellRaf);
+    const track = $('.upsell-track');
+    const firstClone = track && $('[data-clone]', track);
+    if (!firstClone) return;
+    const loop = firstClone.offsetLeft - track.firstElementChild.offsetLeft;
+    if (loop <= track.clientWidth || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      $$('[data-clone]', track).forEach((c) => c.remove());
+      return;
+    }
+    const SPEED = 22; // px per second
+    let pos = 0;
+    let last = 0;
+    let held = false;
+    let resumeAt = 0;
+    const hold = () => { held = true; };
+    const release = () => { held = false; resumeAt = performance.now() + 2500; };
+    track.addEventListener('pointerdown', hold);
+    track.addEventListener('pointerenter', hold);
+    track.addEventListener('pointerup', release);
+    track.addEventListener('pointercancel', release);
+    track.addEventListener('pointerleave', release);
+    track.addEventListener('touchend', release, { passive: true });
+    track.addEventListener('wheel', () => { resumeAt = performance.now() + 2500; }, { passive: true });
+    const step = (t) => {
+      if (!track.isConnected) return;
+      const dt = last ? Math.min(t - last, 50) : 0;
+      last = t;
+      if (held || t < resumeAt) {
+        pos = track.scrollLeft;
+      } else {
+        pos += (SPEED * dt) / 1000;
+        if (pos >= loop) pos -= loop;
+        track.scrollLeft = pos;
+      }
+      upsellRaf = requestAnimationFrame(step);
+    };
+    upsellRaf = requestAnimationFrame(step);
   }
 
   /* ---------------- orders ---------------- */
@@ -464,7 +704,9 @@
   }
   const STATUS_LABEL = { sent: 'Sent', preparing: 'Preparing', ready: 'Ready', cancelled: 'Cancelled' };
   const ACTIVE_STATUSES = { sent: 1, preparing: 1, ready: 1 };
-  const MODE_LABEL = { pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' };
+  const MODE_LABEL = { pickup: 'Pick up yourself', dine: 'Dine in', delivery: 'Delivery' };
+  /** Dine-in rounds on a table tab; dine-in booked ahead without a table behaves like a ticket. */
+  const isTabOrder = (o) => o.mode === 'dine' && !!(o.sessionCode || o.sessionId || o.table);
   const clock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   function ago(ts) {
     const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -480,7 +722,7 @@
   /** Pickup / delivery tickets still in flight (not dine-in rounds). */
   function ongoingTickets() {
     return S.orders
-      .filter((o) => o.mode !== 'dine' && isActiveOrder(o))
+      .filter((o) => !isTabOrder(o) && isActiveOrder(o))
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
   function orderCardHtml(o) {
@@ -488,23 +730,23 @@
     const qty = (o.items || []).reduce((n, l) => n + l.qty, 0);
     return `<button class="ord-card" data-order="${o.no}" type="button"><span class="no">${o.no}</span><span class="mid"><b>${qty} items \u00B7 ${money(o.total)}</b><span>${clock(o.createdAt)} \u00B7 ${MODE_LABEL[o.mode] || o.mode}</span></span><span class="status ${st}">${STATUS_LABEL[st]}</span></button>`;
   }
-  function navBadgeCount() {
+  function tabBadgeCount() {
     const tickets = ongoingTickets().length;
     const tabRounds = S.sessionCode
       ? S.orders.filter((o) => o.mode === 'dine' && (o.sessionCode === S.sessionCode || o.sessionId === S.sessionId) && isActiveOrder(o)).length
       : 0;
-    if (cartCount()) return cartCount();
     if (tickets || S.sessionCode) return Math.max(1, tickets + (S.sessionCode ? Math.max(1, tabRounds) : 0));
     return 0;
   }
 
   /* ---------------- ui plumbing ---------------- */
-  let cleanup = null, tick = null;
+  let cleanup = null, tick = null, menuRefresh = null;
 
   function mount(html, dockHtml, opts) {
     opts = opts || {};
     if (cleanup) { cleanup(); cleanup = null; }
     tick = null;
+    menuRefresh = null;
     closeOverlay();
     // every page gets its own wrapper so listeners never leak between pages
     root.innerHTML = `<div class="page" style="display:contents"><div class="screen" id="screen">${html}</div>${dockHtml || ''}${opts.nav ? navHtml(opts.nav) : ''}</div>`;
@@ -513,9 +755,12 @@
   const pageEl = () => $('.page', root);
 
   function navHtml(active) {
-    const n = navBadgeCount();
-    const a = (id, href, icon, label, badge) => `<a href="${href}" class="${active === id ? 'on' : ''}">${icon}<span>${label}</span>${badge ? `<b class="badge" data-cart>${badge}</b>` : ''}</a>`;
-    return `<nav class="nav">${a('menu', '#/menu', I.menu, 'Menu')}${a('order', '#/cart', I.order, 'Order', n)}${a('account', '#/account', I.user, 'Account')}</nav>`;
+    const a = (id, href, icon, label, badge) => `<a href="${href}" class="${active === id ? 'on' : ''}">${icon}<span>${label}</span>${badge || ''}</a>`;
+    const cartBadge = cartCount() ? `<b class="badge" data-cart>${cartCount()}</b>` : '';
+    const tabCount = tabBadgeCount();
+    const tabBadge = tabCount ? `<b class="badge">${tabCount}</b>` : '';
+    const tabHref = S.sessionCode ? '#/tab/' + S.sessionCode : '#/account';
+    return `<nav class="nav" aria-label="Order navigation"><div class="nav-inner">${a('menu', '#/menu', I.menu, 'Menu')}${a('cart', '#/cart', I.bag, 'Cart', cartBadge)}${a('tab', tabHref, I.order, 'Tab', tabBadge)}</div></nav>`;
   }
 
   function go(path, replace) {
@@ -552,7 +797,169 @@
   }
   const backBtn = `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>`;
   const bagBtn = () => `<button class="icon-btn" data-act="cart" aria-label="Your order">${I.bag}${cartCount() ? `<b class="badge" data-cart>${cartCount()}</b>` : ''}</button>`;
-  const brand = `<span class="brand">${esc(C.name)}</span>`;
+  const brand = `<span class="brand"><img class="brand-logo" src="img/logo.jpg" alt="${esc(C.name)}"></span>`;
+  const callBtn = () => (S.tableLocked && S.table)
+    ? `<button class="icon-btn call-btn${pendingCall() ? ' pending' : ''}" data-act="call" aria-label="Call staff" title="Call staff">${I.bell}</button>`
+    : '';
+
+  /* =================================================================
+     CALL STAFF
+  ================================================================= */
+  const CALL_REASONS = ['Water please', 'Cutlery / napkins', 'Help with the menu', 'Ready to order'];
+  const CALL_TTL_MS = 20 * 60 * 1000;
+
+  function pendingCall() {
+    const c = S.waiterCall;
+    if (!c || c.status !== 'pending') return null;
+    if (Date.now() - c.at > CALL_TTL_MS || (S.table && c.table && c.table !== S.table)) {
+      S.waiterCall = null;
+      save();
+      return null;
+    }
+    return c;
+  }
+
+  function refreshCallButtons() {
+    const pending = !!pendingCall();
+    $$('[data-act="call"]').forEach((b) => b.classList.toggle('pending', pending));
+  }
+
+  function openCallStaff() {
+    if (!(S.tableLocked && S.table)) return toast('Scan the QR on your table to call staff');
+    if (pendingCall()) return showCallOverlay();
+    let reason = '';
+    const o = openSheet(`<div class="call-sheet">
+        <h3>Call staff to Table ${S.table}?</h3>
+        <p>Someone from the team will come over. Pick a reason if it helps.</p>
+        <div class="call-reasons">${CALL_REASONS.map((r) => `<button type="button" class="call-reason" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+        <button class="cta live" id="call-go" type="button" style="justify-content:center"><span class="call-go-ico">${I.bell}</span><span>Call staff</span></button>
+      </div>`);
+    const sheet = $('.sheet', o);
+    sheet.addEventListener('click', (e) => {
+      const r = e.target.closest('[data-reason]');
+      if (r) {
+        reason = reason === r.dataset.reason ? '' : r.dataset.reason;
+        $$('.call-reason', sheet).forEach((b) => b.classList.toggle('on', b.dataset.reason === reason));
+        return;
+      }
+      const go = e.target.closest('#call-go');
+      if (go) sendCall(reason, go);
+    });
+  }
+
+  async function sendCall(message, btn) {
+    if (!API || !API.callWaiter) return toast('Please wave to a team member');
+    if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+    try {
+      const data = await API.callWaiter({
+        tableNumber: S.table,
+        sessionCode: S.sessionCode || null,
+        customerName: (S.name || '').trim() || null,
+        message: message || null,
+      });
+      S.waiterCall = { id: data.call.id, status: 'pending', at: Date.now(), table: S.table };
+      save();
+      closeOverlay();
+      if (navigator.vibrate) navigator.vibrate(30);
+      showCallOverlay();
+      refreshCallButtons();
+    } catch (err) {
+      toast(err && err.message ? err.message : 'Could not reach staff — please wave someone over');
+      if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+    }
+  }
+
+  function showCallOverlay(state) {
+    $$('.call-overlay').forEach((x) => x.remove());
+    const done = state === 'attended';
+    const ov = document.createElement('div');
+    ov.className = 'call-overlay' + (done ? ' done' : '');
+    ov.innerHTML = `<div class="call-card" role="status" aria-live="polite">
+        <div class="call-rings" aria-hidden="true"><i></i><i></i><i></i><span class="call-bell">${done ? I.check : I.bell}</span></div>
+        <h2>${done ? 'Staff on the <em>way</em>' : 'Calling <em>staff</em>\u2026'}</h2>
+        <p>${done ? `Someone is heading to Table ${S.table} now.` : `We\u2019ve pinged the team. Someone will come to Table ${S.table} shortly.`}</p>
+        ${done
+          ? '<button class="cta live" data-call="close" type="button" style="justify-content:center">Great, thanks</button>'
+          : '<button class="cta live" data-call="hide" type="button" style="justify-content:center">Keep browsing</button><button class="link-btn" data-call="cancel" type="button">Cancel call</button>'}
+      </div>`;
+    ov.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-call]');
+      if (!b) return;
+      if (b.dataset.call === 'cancel') {
+        const c = S.waiterCall;
+        S.waiterCall = null;
+        save();
+        refreshCallButtons();
+        if (c && API && API.cancelWaiterCall) API.cancelWaiterCall(c.id).catch(() => {});
+        toast('Call cancelled');
+      }
+      ov.remove();
+    });
+    document.body.appendChild(ov);
+    if (done) setTimeout(() => ov.remove(), 6000);
+  }
+
+  async function pollWaiterCall() {
+    const c = pendingCall();
+    if (!c || !API || !API.getWaiterCall) return;
+    try {
+      const data = await API.getWaiterCall(c.id);
+      const st = data.call && data.call.status;
+      if (st === 'attended') {
+        S.waiterCall = null;
+        save();
+        refreshCallButtons();
+        if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+        if ($('.call-overlay')) showCallOverlay('attended');
+        else toast(`\uD83D\uDE4C Staff on the way to Table ${S.table}`, { ms: 5000 });
+      } else if (st === 'cancelled') {
+        S.waiterCall = null;
+        save();
+        refreshCallButtons();
+      }
+    } catch (e) {
+      if (e && e.status === 404) {
+        S.waiterCall = null;
+        save();
+        refreshCallButtons();
+      }
+    }
+  }
+
+  /* =================================================================
+     START — dine in or pick up, then a time (only when opened without a table QR)
+  ================================================================= */
+  function pageStart() {
+    const el = mount(
+      `${topbar(brand, '', '')}
+       <div class="page-pad start-pad">
+         <h1 class="title">How are you <em>eating today?</em></h1>
+         <p class="note" style="margin:8px 0 22px">Pick one to start your order. You can change it later.</p>
+         <div class="mode-pick">
+           <button type="button" class="mode-card" data-pick="dine">
+             <span class="ico" aria-hidden="true">\uD83C\uDF7D\uFE0F</span>
+             <span class="txt"><b>Dine in</b><span>Eat at the cafe, food ready when you arrive</span></span>
+             <span class="go" aria-hidden="true">${I.arrow}</span>
+           </button>
+           <button type="button" class="mode-card" data-pick="pickup">
+             <span class="ico" aria-hidden="true">\uD83E\uDD61</span>
+             <span class="txt"><b>Pick up yourself</b><span>Collect it at the counter</span></span>
+             <span class="go" aria-hidden="true">${I.arrow}</span>
+           </button>
+         </div>
+       </div>`,
+      '', { nav: 'menu' }
+    );
+
+    el.addEventListener('click', (e) => {
+      const pick = e.target.closest('[data-pick]');
+      if (!pick) return;
+      openTimeSheet(pick.dataset.pick, () => {
+        markModePicked();
+        go('/menu', true);
+      });
+    });
+  }
 
   /* =================================================================
      MENU
@@ -560,8 +967,9 @@
   function pageMenu() {
     const cats = CATS.map((c, i) => `<button class="chip${i === 0 ? ' on' : ''}" data-cat="${c.id}">${c.name}</button>`).join('');
     const el = mount(
-      `${topbar(`<span class="brand">${esc(C.name)}<small>${esc(C.tagline)}</small></span>`, '', tableChipHtml() + bagBtn())}
+      `${topbar(brand, '', tableChipHtml() + callBtn() + bagBtn())}
        <div class="menu-hero"><h1 class="title">What are you <em>craving?</em></h1></div>
+       <div id="hh-slot">${happyBannerHtml()}</div>
        <label class="search">${I.search}<input id="q" type="search" placeholder="Search coffee, pizza, brownie\u2026" autocomplete="off"></label>
        <div class="chips" id="chips">${cats}</div>
        <div id="list"></div>
@@ -574,20 +982,19 @@
     function renderList(q) {
       q = (q || '').trim().toLowerCase();
       let html = '';
+      if (!q || 'make build your own custom pizza'.includes(q)) {
+        html += `<div class="section"><button class="build-card" data-build="">
+          <div class="pz">${Pizza.svg({ mozzarella: 1, zucchini: 1, peppers: 1, olives: 1, basil: 1, tomato: 1 }, { baked: true })}</div>
+          <div><h3>Make your <span class="accent" style="font-style:italic">own pizza</span></h3><p>Pick toppings, watch it bake.</p>
+          <span class="go">Start building ${I.arrow}</span></div></button></div>`;
+      }
       CATS.forEach(c => {
         let items = '';
         if (c.id === 'pizza') {
-          const showBuild = !q || 'build your own custom pizza'.includes(q);
           const pres = P.presets.filter(p => !q || (p.name + ' ' + p.desc + ' pizza').toLowerCase().includes(q));
-          if (showBuild) {
-            items += `<button class="build-card" data-build="">
-              <div class="pz">${Pizza.svg({ mozzarella: 1, pepperoni: 1, olives: 1, basil: 1, tomato: 1 }, { baked: true })}</div>
-              <div><h3>Make your <span class="accent" style="font-style:italic">own pizza</span></h3><p>Pick toppings, watch it bake.</p>
-              <span class="go">Start building ${I.arrow}</span></div></button><div style="height:10px"></div>`;
-          }
           pres.forEach(p => {
             const price = pizzaPrice(p.size, p.toppings);
-            items += itemHtml({ id: 'pz-' + p.id, name: p.name + ' pizza', desc: p.desc + ' \u00B7 Large', emoji: p.emoji, price, veg: true, preset: p.id });
+            items += itemHtml({ id: 'pz-' + p.id, cat: 'pizza', name: p.name + ' pizza', desc: p.desc + ' \u00B7 Large', emoji: p.emoji, price, veg: true, preset: p.id });
           });
         } else {
           MENU.filter(m => m.cat === c.id && (!q || (m.name + ' ' + m.desc).toLowerCase().includes(q))).forEach(m => {
@@ -599,6 +1006,10 @@
       list.innerHTML = html || `<div class="empty"><div class="big">\uD83E\uDD14</div>Nothing matches "${esc(q)}".<br>Try another word.</div>`;
     }
     renderList('');
+    menuRefresh = () => {
+      $('#hh-slot', el).innerHTML = happyBannerHtml();
+      renderList($('#q', el).value);
+    };
 
     $('#q', el).addEventListener('input', e => renderList(e.target.value));
 
@@ -617,7 +1028,14 @@
       if (qBtn) { e.stopPropagation(); return adjustMenuQty(qBtn.dataset.mid, +qBtn.dataset.q); }
       const quick = e.target.closest('[data-quick]');
       if (quick) { e.stopPropagation(); return quickAdd(quick.dataset.quick); }
-      // Row tap does not open a customize sheet — only Build your pizza uses #/build.
+      const custom = e.target.closest('[data-custom]');
+      if (custom) return openCustomise(custom.dataset.custom);
+      // Tapping the row opens add-ons when the item has any; pizzas use #/build instead.
+      const row = e.target.closest('.item[data-item]');
+      if (row && !row.dataset.held && !e.target.closest('.item-stepper, .add-btn')) {
+        const m = MENU.find((x) => x.id === row.dataset.item);
+        if (m && (ADDONS[m.cat] || []).length) openCustomise(m.id);
+      }
     });
 
     // scroll spy for chips
@@ -666,11 +1084,99 @@
 
   function itemHtml(m) {
     const held = isHeld(m.id) || (m.preset && isHeld(m.preset));
-    return `<div class="item${held ? ' sold-out' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
+    const canCustomise = !held && !m.preset && (ADDONS[m.cat] || []).length > 0;
+    const customised = canCustomise ? customisedQty(m.id) : 0;
+    return `<div class="item${held ? ' sold-out' : ''}${canCustomise ? ' has-addons' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
       <div class="em">${m.emoji}</div>
       <div class="info"><div class="name">${m.veg ? '<span class="veg"></span>' : ''}${esc(m.name)}${m.popular ? '<span class="tag">Popular</span>' : ''}${held ? '<span class="tag sold">86</span>' : ''}</div>
-        <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div><div class="price">${money(displayPrice(m))}</div></div>
+        <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div>
+        <div class="price">${priceHtml(displayPrice(m), m.cat)}${canCustomise ? `<button type="button" class="custom-link" data-custom="${m.id}">Customise${customised ? ` · ${customised} in order` : ''}</button>` : ''}</div></div>
       ${itemControlsHtml(m, held)}</div>`;
+  }
+
+  function customisedQty(id) {
+    return S.cart
+      .filter((l) => l.kind === 'item' && l.itemId === id && l.key !== id)
+      .reduce((n, l) => n + l.qty, 0);
+  }
+
+  /** Add-ons sheet: extra shot, oat milk, extra cheese… Each combination is its own cart line. */
+  function openCustomise(id) {
+    const m = MENU.find((x) => x.id === id);
+    if (!m) return;
+    if (isHeld(m.id)) return toast('That item is 86\'d right now');
+    const addons = ADDONS[m.cat] || [];
+    const picked = new Set();
+    let qty = 1;
+
+    const unitFull = () => m.price + addons.filter((a) => picked.has(a.id)).reduce((n, a) => n + a.price, 0);
+    const ctaHtml = () => {
+      const full = unitFull() * qty;
+      const now = happyPrice(unitFull(), m.cat) * qty;
+      return `<span>Add ${qty > 1 ? qty + ' \u00D7 ' : ''}${esc(m.name)}</span><span class="r">${now !== full ? `<s class="was">${money(full)}</s> ` : ''}${money(now)}</span>`;
+    };
+
+    const o = openSheet(`
+      <div class="custom-sheet">
+        <div class="custom-head">
+          <div class="custom-em">${m.emoji}</div>
+          <div><h3>${esc(m.name)}</h3><p>${esc(m.desc)}</p><div class="price">${priceHtml(m.price, m.cat)}</div></div>
+        </div>
+        <div class="label">Make it yours</div>
+        <div class="addon-list">${addons.map((a) => `
+          <label class="addon">
+            <input type="checkbox" value="${a.id}">
+            <span class="addon-box" aria-hidden="true">${I.check}</span>
+            <span class="addon-name">${esc(a.name)}</span>
+            <span class="addon-price">${a.price ? '+' + money(a.price) : 'Free'}</span>
+          </label>`).join('')}</div>
+        <div class="custom-qty">
+          <span>Quantity</span>
+          <div class="stepper"><button type="button" data-cq="-1" aria-label="Less">${I.minus}</button><span id="cq">1</span><button type="button" data-cq="1" aria-label="More">${I.plus}</button></div>
+        </div>
+        <button class="cta live" id="custom-add" type="button">${ctaHtml()}</button>
+      </div>`);
+    const sheet = $('.sheet', o);
+    const cta = $('#custom-add', sheet);
+    sheet.addEventListener('change', (e) => {
+      const box = e.target.closest('input[type="checkbox"]');
+      if (!box) return;
+      if (box.checked) picked.add(box.value); else picked.delete(box.value);
+      cta.innerHTML = ctaHtml();
+    });
+    sheet.addEventListener('click', (e) => {
+      const step = e.target.closest('[data-cq]');
+      if (step) {
+        qty = Math.max(1, Math.min(20, qty + Number(step.dataset.cq)));
+        $('#cq', sheet).textContent = qty;
+        cta.innerHTML = ctaHtml();
+        return;
+      }
+      if (!e.target.closest('#custom-add')) return;
+      const chosen = addons.filter((a) => picked.has(a.id));
+      const ids = chosen.map((a) => a.id).sort();
+      addLine({
+        key: ids.length ? m.id + '|' + ids.join('+') : lineKeyForMenuId(m.id),
+        kind: 'item',
+        itemId: m.id,
+        cat: m.cat,
+        name: m.name,
+        desc: chosen.map((a) => a.name).join(', '),
+        emoji: m.emoji,
+        price: unitFull(),
+        qty,
+        meta: ids.length ? { addons: chosen.map((a) => ({ id: a.id, name: a.name, price: a.price })) } : undefined,
+      });
+      closeOverlay();
+      toast(`${m.emoji} ${esc(m.name)} added`);
+      refreshMenuDock();
+      const row = $(`.item[data-item="${m.id}"] .custom-link`);
+      if (row) {
+        const n = customisedQty(m.id);
+        row.textContent = 'Customise' + (n ? ` · ${n} in order` : '');
+      }
+      offerUpsell(m);
+    });
   }
 
   function cartBar() {
@@ -761,9 +1267,12 @@
     } else if (dock) {
       dock.remove();
     }
-    $$('.nav .badge').forEach(b => b.remove());
-    const orderLink = $('.nav a[href="#/cart"]');
-    if (orderLink && cartCount()) orderLink.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`);
+    const cartLink = $('.nav a[href="#/cart"]');
+    if (cartLink) {
+      const b = $('.badge', cartLink);
+      if (b) b.remove();
+      if (cartCount()) cartLink.insertAdjacentHTML('beforeend', `<b class="badge" data-cart>${cartCount()}</b>`);
+    }
     const top = $('.topbar [data-act="cart"]');
     if (top) {
       if (cartCount()) {
@@ -807,7 +1316,8 @@
             <button class="ic" aria-label="Add ${t.name}">${toppingIcon(t.id)}<span class="cnt" hidden></span></button>
             <span class="nm">${t.name}</span></div>`).join('')}</div>
       </div>`,
-      `<div class="dock"><button class="cta" id="cta"></button></div>`
+      `<div class="dock sticky-cta"><button class="cta" id="cta"></button></div>`,
+      { nav: 'menu' }
     );
 
     const stage = $('#stage', el), pz = $('#pz', el), hint = $('#hint', el), tops = $('#tops', el), cta = $('#cta');
@@ -834,7 +1344,7 @@
       else hint.textContent = B.msg || (sum(B.t) ? 'Tap again for extra \u00B7 tap \u2212 to remove' : 'Tap a topping to add it');
     }
     function refreshCta() {
-      const price = pizzaPrice(B.size, B.t), n = sum(B.t);
+      const price = happyPrice(pizzaPrice(B.size, B.t), 'pizza'), n = sum(B.t);
       cta.className = 'cta';
       if (B.phase === 'edit') {
         const delta = B.delta ? `<span class="delta">${B.delta > 0 ? '+' : '\u2212'}${money(Math.abs(B.delta))}</span>` : '';
@@ -951,11 +1461,11 @@
   function pageCart() {
     dropForeignSession();
     if (S.tableLocked && S.table) S.mode = 'dine';
-    else if (!S.mode || S.mode === 'dine') S.mode = 'pickup';
+    else if (!S.mode) S.mode = 'pickup';
     const el = mount(
-      `${topbar(backBtn, '', '')}
+      `${topbar(backBtn, '', callBtn())}
        <div id="cartbody"></div>`,
-      '', { nav: 'order' }
+      '', { nav: 'cart' }
     );
     const body = $('#cartbody', el);
     let dock;
@@ -965,9 +1475,20 @@
         return `<div class="seg locked-mode"><button type="button" class="on" disabled>Dine in · Table ${S.table}</button></div>
           <p class="note" style="margin-top:8px">Table is set from the QR on your table. Ask staff if you need a different seat.</p>`;
       }
-      return `<div class="seg" id="mode">${[['pickup', 'Pick up'], ['delivery', 'Delivery']].map(([k, v]) => `<button data-m="${k}" class="${S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>
-        <p class="note" style="margin-top:8px">For dine-in, scan the QR code on your table.</p>`;
+      const timeRow = needsVisitTime()
+        ? `<button type="button" class="time-row${visitTimeOk() ? '' : ' empty'}" data-time-change>
+            <span class="ico" aria-hidden="true">\uD83D\uDD52</span>
+            <span class="t"><small>${S.mode === 'dine' ? 'Arriving' : 'Pick up time'}</small><b>${visitTimeOk() ? visitTimeLabel() : 'Choose a time'}</b></span>
+            <span class="chg">${visitTimeOk() ? 'Change' : 'Choose'}</span>
+          </button>`
+        : '';
+      return `<div class="seg" id="mode">${[['dine', 'Dine in'], ['pickup', 'Pick up'], ['delivery', 'Delivery']].map(([k, v]) => `<button data-m="${k}" class="${S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>${timeRow}`;
     }
+
+    const noteOpen = new Set();
+    const lineKey = (l, i) => l.key || 'i' + i;
+    const sugBtnHtml = (i) => `<button type="button" class="sug-btn" data-note-open="${i}">${I.plus}<span>Add suggestion</span></button>`;
+    const sugInputHtml = (l, i) => `<input class="input sug-input" data-note="${i}" maxlength="140" enterkeyhint="done" placeholder="e.g. less sugar, extra hot, no onion" aria-label="Suggestion for ${esc(l.name)}" value="${esc(l.note || '')}">`;
 
     function draw() {
       if (!S.cart.length) {
@@ -1025,13 +1546,14 @@
       const lines = S.cart.map((l, i) => `
         <div class="line">
           <div class="thumb${l.kind === 'pizza' ? '' : ' sq'}">${l.kind === 'pizza' ? Pizza.svg(l.toppings, { baked: true }) : l.emoji}</div>
-          <div class="info"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}<div class="pr">${money(l.price * l.qty)}</div></div>
+          <div class="info"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}<div class="pr">${priceHtml(l.price, lineCat(l), l.qty)}</div></div>
           <div class="stepper"><button data-q="-1" data-i="${i}" aria-label="Less">${I.minus}</button><span>${l.qty}</span><button data-q="1" data-i="${i}" aria-label="More">${I.plus}</button></div>
+          <div class="line-sug">${l.note || noteOpen.has(lineKey(l, i)) ? sugInputHtml(l, i) : sugBtnHtml(i)}</div>
         </div>`).join('');
       body.innerHTML = `<div class="page-pad" style="padding-bottom:160px">
         <h1 class="title" style="margin-bottom:14px">Your <em>order</em></h1>
         ${lines}
-        ${upsellStripHtml(2)}
+        ${upsellStripHtml()}
         <div class="label">How would you like it?</div>
         ${modeSegHtml()}
         <div class="label">Your details</div>
@@ -1040,8 +1562,8 @@
         ${S.mode === 'dine' && S.table ? `<div class="field"><label>Table</label><div class="input locked-input">Table ${S.table}</div></div>` : ''}
         ${S.mode === 'delivery' ? `<div class="field"><label for="f-addr">Delivery address</label><input class="input" id="f-addr" placeholder="House no., street, landmark" autocomplete="street-address" value="${esc(S.address)}"></div>` : ''}
         <div class="field"><label for="f-note">Note / special instructions <span class="opt">(optional)</span></label><textarea class="input area" id="f-note" rows="2" maxlength="400" placeholder="e.g. less spicy, no onion, extra napkins">${esc(S.customerNote || '')}</textarea></div>
-        <p class="note">${S.mode === 'dine' ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'pickup' ? 'Collect it at the counter when it\'s ready.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} Pay at the counter${S.mode === 'dine' ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.</p>
-        <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartTotal())}</span></div><div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
+        <p class="note">${S.mode === 'dine' && S.table ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'dine' ? 'Come in at your time and we\'ll seat you and serve it fresh.' : S.mode === 'pickup' ? 'Collect it at the counter at your pick up time.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} ${needsPrepay() ? 'Prepay with UPI to confirm your order.' : `Pay at the counter${S.mode === 'dine' && S.table ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.`}</p>
+        <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartFullTotal())}</span></div>${cartFullTotal() > cartTotal() ? `<div class="hh-save"><span>Happy hour savings</span><span>\u2212${money(cartFullTotal() - cartTotal())}</span></div>` : ''}<div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
       </div>`;
       if (!dock) {
         dock = document.createElement('div');
@@ -1050,7 +1572,8 @@
       } else {
         dock.className = 'dock with-nav sticky-cta';
       }
-      dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' ? 'Add to table tab' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
+      dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
+      startUpsellMarquee();
     }
     draw();
 
@@ -1069,6 +1592,14 @@
         if (l.qty > 20) l.qty = 20;
         save(); keep(draw); return;
       }
+      const sug = e.target.closest('[data-note-open]');
+      if (sug) {
+        const i = +sug.dataset.noteOpen;
+        noteOpen.add(lineKey(S.cart[i], i));
+        sug.parentNode.innerHTML = sugInputHtml(S.cart[i], i);
+        $(`[data-note="${i}"]`, el).focus();
+        return;
+      }
       const upsellBtn = e.target.closest('[data-upsell]');
       if (upsellBtn) {
         const item = MENU.find((x) => x.id === upsellBtn.dataset.upsell);
@@ -1080,18 +1611,33 @@
       }
       const m = e.target.closest('[data-m]');
       if (m && !(S.tableLocked && S.table)) {
-        S.mode = m.dataset.m;
-        if (S.mode === 'dine' && !S.table) {
-          toast('Scan the QR on your table to dine in');
-          S.mode = 'pickup';
-        }
+        const next = m.dataset.m;
+        if (next !== 'delivery' && !visitTimeOk()) return openTimeSheet(next, () => keep(draw));
+        S.mode = next;
         save();
         keep(draw);
         return;
       }
+      if (e.target.closest('[data-time-change]')) return openTimeSheet(S.mode, () => keep(draw));
       if (e.target.closest('#place')) place();
     });
+    el.addEventListener('focusout', (e) => {
+      const ni = e.target.dataset && e.target.dataset.note;
+      if (ni == null || e.target.value.trim()) return;
+      const l = S.cart[+ni];
+      if (l) { delete l.note; noteOpen.delete(lineKey(l, +ni)); save(); }
+      e.target.parentNode.innerHTML = sugBtnHtml(+ni);
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target.dataset && e.target.dataset.note != null && (e.key === 'Enter' || e.key === 'Escape')) e.target.blur();
+    });
     el.addEventListener('input', e => {
+      const ni = e.target.dataset && e.target.dataset.note;
+      if (ni != null) {
+        const l = S.cart[+ni];
+        if (l) { l.note = e.target.value; save(); }
+        return;
+      }
       const id = e.target.id;
       e.target.classList.remove('err');
       if (id === 'f-name') S.name = e.target.value;
@@ -1102,7 +1648,7 @@
     });
     function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
 
-    async function place() {
+    async function place(paid) {
       if (S.tableLocked && S.table) S.mode = 'dine';
       const bad = [];
       const name = S.name.trim();
@@ -1110,8 +1656,9 @@
       if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
       if (!name) bad.push('f-name');
       if (digits.length !== 10) bad.push('f-phone');
-      if (S.mode === 'dine' && !S.table) {
-        toast('Scan the QR on your table to dine in');
+      if (needsVisitTime() && !visitTimeOk()) {
+        toast(S.visitTime ? 'That time has passed, pick a new one' : 'Pick a time first');
+        openTimeSheet(S.mode, () => keep(draw));
         return;
       }
       if (S.mode === 'delivery' && !S.address.trim()) bad.push('f-addr');
@@ -1131,6 +1678,9 @@
         return;
       }
 
+      if (needsPrepay() && !paid) return openPaySheet(cartTotal(), (p) => place(p));
+      const payNote = paid ? `PREPAID via UPI ${money(paid.amount)}${paid.utr ? ' · UTR ' + paid.utr : ' · UTR not given'}` : '';
+
       const btn = $('#place', el);
       if (btn) { btn.disabled = true; btn.classList.add('busy'); }
 
@@ -1140,19 +1690,22 @@
         customerPhone: digits,
         tableNumber: S.mode === 'dine' ? S.table : null,
         address: S.mode === 'delivery' ? S.address.trim() : null,
-        customerNote: (S.customerNote || '').trim() || null,
+        customerNote: [visitTimeNote(), payNote, (S.customerNote || '').trim()].filter(Boolean).join('\n').slice(0, 400) || null,
         items: S.cart.map((l) => ({
           name: l.name,
-          description: l.desc || null,
+          description: [l.desc, (l.note || '').trim() ? `Note: ${l.note.trim()}` : null].filter(Boolean).join(' · ').slice(0, 400) || null,
           quantity: l.qty,
           unitPrice: l.price,
           kind: l.kind === 'pizza' ? 'pizza' : 'item',
           catalogKey: l.itemId || (l.meta && l.meta.presetId) || null,
+          category: dbCatFor(lineCat(l)),
           meta: {
             emoji: l.emoji || null,
             size: l.size || null,
             toppings: l.toppings || null,
             presetId: (l.meta && l.meta.presetId) || null,
+            addons: (l.meta && l.meta.addons) || null,
+            note: (l.note || '').trim() || null,
             key: l.key,
           },
         })),
@@ -1197,10 +1750,10 @@
     const o = findOrder(no);
     if (!o) { go('/menu', true); return; }
 
-    const modeLine = o.mode === 'pickup' ? 'Show this number at the counter' : o.mode === 'dine' ? `Table ${o.table} \u00B7 we'll bring it over` : 'Delivery \u00B7 ' + esc(o.address);
+    const modeLine = o.mode === 'pickup' ? 'Show this number at the counter' : o.mode === 'dine' ? (o.table ? `Table ${o.table} \u00B7 we'll bring it over` : 'Dine in \u00B7 show this number when you arrive') : 'Delivery \u00B7 ' + esc(o.address);
     const steps = ['sent', 'preparing', 'ready'];
     const receipt = o.items.map(l => `
-      <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
+      <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}${l.note && l.note.trim() ? `<div class="ds">Note: ${esc(l.note.trim())}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
     const noteBlock = o.customerNote
       ? `<div class="receipt-note"><span>Note</span><p>${esc(o.customerNote)}</p></div>`
       : '';
@@ -1218,9 +1771,9 @@
         <button class="notify" id="t-notify"></button>
         <div class="cancelbox" id="t-cancel"></div>
         <div class="receipt">${receipt}${noteBlock}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
-        <div class="meta"><span>${esc(o.name)}</span><span>+91 ${esc(o.phone)}</span><span>${{ pickup: 'Pick up', dine: 'Dine in', delivery: 'Delivery' }[o.mode]}</span></div>
+        <div class="meta"><span>${esc(o.name)}</span><span>+91 ${esc(o.phone)}</span><span>${MODE_LABEL[o.mode] || o.mode}</span></div>
       </div>`,
-      '', { nav: 'order' }
+      '', { nav: 'tab' }
     );
 
     let lastStatus = null;
@@ -1237,7 +1790,7 @@
         const leads = {
           sent: 'The kitchen will confirm it in a moment.',
           preparing: 'The kitchen is on it. Hang tight.',
-          ready: live.mode === 'pickup' ? 'Your order is ready at the counter.' : live.mode === 'dine' ? `On its way to Table ${live.table}.` : 'Your order is out for delivery.',
+          ready: live.mode === 'pickup' ? 'Your order is ready at the counter.' : live.mode === 'dine' ? (live.table ? `On its way to Table ${live.table}.` : 'Your food is ready. Show your number at the counter.') : 'Your order is out for delivery.',
           cancelled: 'This order was cancelled.'
         };
         $('#t-title', el).textContent = titles[st];
@@ -1330,6 +1883,7 @@
         <h1 class="title" id="tab-title">Your <em>table tab</em></h1>
         <p class="lead" id="tab-lead"></p>
         <div class="when" id="tab-when"></div>
+        <button class="call-pill${pendingCall() ? ' pending' : ''}" data-act="call" type="button">${I.bell}<span>Call staff</span></button>
         <div id="tab-banner"></div>
         <div class="receipt" id="tab-rounds"></div>
         <div class="meta" id="tab-meta"></div>
@@ -1338,7 +1892,7 @@
          <button class="cta live" id="tab-bill"><span>Request bill</span><span class="r" id="tab-total"></span></button>
          <button class="cta" id="tab-more" style="justify-content:center;margin-top:8px">Order more</button>
        </div>`,
-      { nav: 'account' }
+      { nav: 'tab' }
     );
 
     let session = null;
@@ -1459,7 +2013,7 @@
   function pageAccount() {
     dropForeignSession();
     // Dine-in always lives on the table tab — never list as separate tickets
-    const otherOrders = S.orders.filter((o) => o.mode !== 'dine');
+    const otherOrders = S.orders.filter((o) => !isTabOrder(o));
     const tabCard = S.sessionCode
       ? `<button class="ord-card tab-card" data-tab="${esc(S.sessionCode)}"><span class="no">TAB</span><span class="mid"><b>Table ${S.table || '?'} · open tab</b><span>${esc(S.sessionCode)} · request bill when done</span></span><span class="status sent">Open</span></button>`
       : '';
@@ -1467,7 +2021,7 @@
     const orders = otherOrders.map(orderCardHtml).join('');
 
     const el = mount(
-      `${topbar(`<span class="brand">${esc(C.name)}</span>`, '', `<span style="margin-right:2px">${tableChipHtml()}</span>`)}
+      `${topbar(brand, '', `<span style="margin-right:2px">${tableChipHtml()}</span>`)}
        <div class="page-pad" style="padding-bottom:110px">
          <h1 class="title" style="margin:6px 0 4px">Your <em>account</em></h1>
          <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Live pickup and your open tab also show under <b>Order</b>.</p>
@@ -1475,7 +2029,7 @@
          <div class="label">${tabCard ? 'Pickup & delivery' : 'Recent orders'}</div>
          ${orders || (!tabCard ? '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>' : '<p class="note">No pickup/delivery tickets on this phone.</p>')}
          <button class="link-btn" data-act="clear">Clear my saved details and orders</button>
-       </div>`, '', { nav: 'account' }
+       </div>`, '', { nav: 'tab' }
     );
     el.parentNode.addEventListener('click', e => {
       const tab = e.target.closest('[data-tab]');
@@ -1517,6 +2071,8 @@
     if (a === 'menu') return go('/menu');
     if (a === 'account') return go('/account');
     if (a === 'tab') return go('/tab/' + (S.sessionCode || ''));
+    if (a === 'start') return go('/start');
+    if (a === 'call') return openCallStaff();
   }
   /* ---------------- ready notifications ---------------- */
   let tickCount = 0;
@@ -1546,6 +2102,15 @@
           /* menu re-render happens on next navigation; soft refresh badges only */
         }
       });
+      pollWaiterCall();
+    }
+    // Happy hour windows open and close on the clock, so re-check once a minute
+    if (tickCount % 60 === 0) {
+      refreshHappyHour().then((changed) => {
+        if (!changed) return;
+        if (menuRefresh) menuRefresh();
+        else if (location.hash.startsWith('#/cart') && cartCount()) route();
+      });
     }
   }
   setInterval(globalTick, 1000);
@@ -1560,11 +2125,17 @@
       case 'order': pageTrack(seg[1]); break;
       case 'tab': pageTab(seg[1]); break;
       case 'account': pageAccount(); break;
-      default: pageMenu();
+      case 'start':
+        if (S.tableLocked && S.table) return go('/menu', true);
+        pageStart();
+        break;
+      default:
+        if (needsModeChoice()) return go('/start', true);
+        pageMenu();
     }
   }
 
   window.addEventListener('hashchange', route);
   Pizza.ensureDefs();
-  refreshSoldOut().finally(() => route());
+  Promise.all([window.GVC_MENU_READY, refreshSoldOut(), refreshHappyHour()]).finally(() => route());
 })();

@@ -84,7 +84,7 @@ export default function FoodShowcase() {
           </div>
           <p className="section-sub">
             100% vegetarian kitchen. Thin-crust pizzas stretched to order, house sauces, patisserie
-            cakes, and ₹99 coffees — no mall markups.
+            cakes, and espressos from ₹59 — no mall markups.
           </p>
         </div>
 

@@ -284,7 +284,9 @@ export function printSettledBill(bill) {
 export function printKitchenTicket(order) {
   const modeLabel =
     order.mode === 'dine'
-      ? `Table ${order.tableNumber || '?'}${order.round ? ` · Round ${order.round}` : ''}`
+      ? order.tableNumber
+        ? `Table ${order.tableNumber}${order.round ? ` · Round ${order.round}` : ''}`
+        : 'Dine in'
       : order.mode === 'pickup'
         ? 'Pickup'
         : order.mode === 'delivery'

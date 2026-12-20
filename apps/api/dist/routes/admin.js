@@ -12,6 +12,12 @@ const auth_1 = require("../middleware/auth");
 const adminAccess_1 = require("../lib/adminAccess");
 const foodOrders_1 = require("../lib/foodOrders");
 const billing_1 = __importDefault(require("./billing"));
+const ops_1 = __importDefault(require("./ops"));
+const reports_1 = __importDefault(require("./reports"));
+const events_1 = require("../lib/events");
+const stock_1 = require("../lib/stock");
+const audit_1 = require("../lib/audit");
+const waiterCalls_1 = require("../lib/waiterCalls");
 const router = (0, express_1.Router)();
 const loginSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
@@ -146,7 +152,24 @@ const createMenuItemSchema = zod_1.z.object({
     gstRate: zod_1.z.coerce.number().min(0).max(40).optional().default(5),
     priceIncludesGst: zod_1.z.boolean().optional().default(true),
     hsn: zod_1.z.string().trim().max(16).nullable().optional(),
+    stockItemId: zod_1.z.string().uuid().nullable().optional(),
+    stockPerUnit: zod_1.z.coerce.number().min(0).max(10000).optional().default(1),
 });
+const MENU_ITEM_AUDIT_FIELDS = [
+    'name',
+    'price',
+    'note',
+    'categoryId',
+    'active',
+    'available',
+    'catalogKey',
+    'gstRate',
+    'priceIncludesGst',
+    'hsn',
+    'stockItemId',
+    'stockPerUnit',
+    'sortOrder',
+];
 const updateMenuItemSchema = zod_1.z.object({
     categoryId: zod_1.z.string().uuid().optional(),
     name: zod_1.z.string().trim().min(1).max(140).optional(),
@@ -159,6 +182,8 @@ const updateMenuItemSchema = zod_1.z.object({
     gstRate: zod_1.z.coerce.number().min(0).max(40).optional(),
     priceIncludesGst: zod_1.z.boolean().optional(),
     hsn: zod_1.z.string().trim().max(16).nullable().optional(),
+    stockItemId: zod_1.z.string().uuid().nullable().optional(),
+    stockPerUnit: zod_1.z.coerce.number().min(0).max(10000).optional(),
 });
 const updateFoodOrderSchema = zod_1.z.object({
     status: zod_1.z
@@ -226,6 +251,57 @@ router.post('/login', async (req, res, next) => {
 });
 router.use(auth_1.adminAuthMiddleware);
 router.use('/billing', billing_1.default);
+router.use(ops_1.default);
+router.use(reports_1.default);
+/** Server-sent events for live floor / kitchen / waiter alerts. */
+router.get('/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(`retry: 3000\nevent: connected\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
+    const unsubscribe = (0, events_1.subscribeCafeEvents)((event) => {
+        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    });
+    const heartbeat = setInterval(() => res.write(': ping\n\n'), 20000);
+    req.on('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+    });
+});
+router.get('/waiter-calls', async (_req, res, next) => {
+    try {
+        const calls = await prisma_1.prisma.waiterCall.findMany({
+            where: { status: 'PENDING' },
+            orderBy: { createdAt: 'asc' },
+            take: 50,
+        });
+        res.json({ calls: calls.map(waiterCalls_1.serializeWaiterCall) });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/waiter-calls/:id/attend', async (req, res, next) => {
+    try {
+        const call = await prisma_1.prisma.waiterCall.findUnique({ where: { id: req.params.id } });
+        if (!call)
+            return res.status(404).json({ error: 'Call not found' });
+        const updated = call.status === 'PENDING'
+            ? await prisma_1.prisma.waiterCall.update({
+                where: { id: call.id },
+                data: { status: 'ATTENDED', attendedAt: new Date(), attendedBy: req.admin?.name || null },
+            })
+            : call;
+        const payload = (0, waiterCalls_1.serializeWaiterCall)(updated);
+        (0, events_1.publishCafeEvent)('waiter.updated', { call: payload });
+        res.json({ call: payload });
+    }
+    catch (err) {
+        next(err);
+    }
+});
 router.get('/me', async (req, res, next) => {
     try {
         const admin = await prisma_1.prisma.adminUser.findUnique({ where: { id: req.admin.sub } });
@@ -468,6 +544,24 @@ router.get('/stats', async (_req, res, next) => {
             prisma_1.prisma.tableSession.count({ where: { status: client_1.TableSessionStatus.BILL_REQUESTED } }),
             prisma_1.prisma.foodOrder.count({ where: { status: { in: foodOrders_1.ACTIVE_KITCHEN_STATUSES } } }),
         ]);
+        const [kitchenByStatus, pendingWaiterCalls, lowStockCount] = await Promise.all([
+            prisma_1.prisma.foodOrder.groupBy({
+                by: ['status'],
+                where: { status: { in: foodOrders_1.ACTIVE_KITCHEN_STATUSES } },
+                _count: { _all: true },
+            }),
+            prisma_1.prisma.waiterCall.count({ where: { status: 'PENDING' } }),
+            prisma_1.prisma.stockItem.count({
+                where: { active: true, onHand: { lte: prisma_1.prisma.stockItem.fields.reorderLevel } },
+            }),
+        ]);
+        const kitchenCount = (status) => kitchenByStatus.find((row) => row.status === status)?._count._all ?? 0;
+        const kitchen = {
+            sent: kitchenCount(client_1.FoodOrderStatus.SENT),
+            preparing: kitchenCount(client_1.FoodOrderStatus.PREPARING),
+            ready: kitchenCount(client_1.FoodOrderStatus.READY),
+            total: activeKitchenOrders,
+        };
         const totalRedemptions = offers.reduce((sum, o) => sum + o.redemptionCount, 0);
         const weekTablesBooked = weekBookings.filter((b) => b.type === 'TABLE').length;
         const weekSpacesBooked = weekBookings.filter((b) => ['CELEBRATION', 'MEETING', 'EVENT'].includes(b.type)).length;
@@ -536,7 +630,10 @@ router.get('/stats', async (_req, res, next) => {
                 guestsOnFloor,
                 activeTableCount,
                 occupancyPct: floorOccupancyPct,
+                waiterCalls: pendingWaiterCalls,
             },
+            kitchen,
+            lowStockCount,
             calendar,
         });
     }
@@ -1056,6 +1153,9 @@ router.get('/menu/categories', async (_req, res, next) => {
             include: {
                 items: {
                     orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+                    include: {
+                        stockItem: { select: { id: true, name: true, unit: true, onHand: true, reorderLevel: true, active: true } },
+                    },
                 },
             },
         });
@@ -1149,6 +1249,12 @@ router.post('/menu/items', async (req, res, next) => {
         if (!category) {
             return res.status(404).json({ error: 'Menu category not found' });
         }
+        if (data.catalogKey) {
+            const clash = await prisma_1.prisma.menuItem.findUnique({ where: { catalogKey: data.catalogKey } });
+            if (clash) {
+                return res.status(409).json({ error: `QR key "${data.catalogKey}" is already used by ${clash.name}` });
+            }
+        }
         const maxSort = await prisma_1.prisma.menuItem.aggregate({
             where: { categoryId: data.categoryId },
             _max: { sortOrder: true },
@@ -1167,12 +1273,43 @@ router.post('/menu/items', async (req, res, next) => {
                 gstRate: data.gstRate ?? 5,
                 priceIncludesGst: data.priceIncludesGst ?? true,
                 hsn: data.hsn ?? null,
+                stockItemId: data.stockItemId ?? null,
+                stockPerUnit: data.stockPerUnit ?? 1,
             },
             include: {
                 category: { select: { id: true, name: true, slug: true } },
             },
         });
+        await (0, audit_1.writeAudit)({
+            actor: req.admin,
+            action: 'created',
+            entity: 'menu_item',
+            entityId: item.id,
+            meta: { name: item.name, price: item.price, category: category.name },
+        });
+        (0, events_1.publishCafeEvent)('menu.updated', { itemId: item.id });
         res.status(201).json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/menu/items/:id/history', async (req, res, next) => {
+    try {
+        const entries = await prisma_1.prisma.auditLog.findMany({
+            where: { entity: 'menu_item', entityId: req.params.id },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+        });
+        res.json({
+            history: entries.map((e) => ({
+                id: e.id,
+                action: e.action,
+                userName: e.userName,
+                meta: e.meta,
+                createdAt: e.createdAt.toISOString(),
+            })),
+        });
     }
     catch (err) {
         next(err);
@@ -1184,6 +1321,12 @@ router.patch('/menu/items/:id', async (req, res, next) => {
         const existing = await prisma_1.prisma.menuItem.findUnique({ where: { id: req.params.id } });
         if (!existing) {
             return res.status(404).json({ error: 'Menu item not found' });
+        }
+        if (data.catalogKey && data.catalogKey !== existing.catalogKey) {
+            const clash = await prisma_1.prisma.menuItem.findUnique({ where: { catalogKey: data.catalogKey } });
+            if (clash) {
+                return res.status(409).json({ error: `QR key "${data.catalogKey}" is already used by ${clash.name}` });
+            }
         }
         if (data.categoryId) {
             const category = await prisma_1.prisma.menuCategory.findUnique({ where: { id: data.categoryId } });
@@ -1205,11 +1348,25 @@ router.patch('/menu/items/:id', async (req, res, next) => {
                 ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
                 ...(data.priceIncludesGst !== undefined ? { priceIncludesGst: data.priceIncludesGst } : {}),
                 ...(data.hsn !== undefined ? { hsn: data.hsn } : {}),
+                ...(data.stockItemId !== undefined ? { stockItemId: data.stockItemId } : {}),
+                ...(data.stockPerUnit !== undefined ? { stockPerUnit: data.stockPerUnit } : {}),
             },
             include: {
                 category: { select: { id: true, name: true, slug: true } },
             },
         });
+        const changes = (0, audit_1.diffFields)(existing, item, MENU_ITEM_AUDIT_FIELDS);
+        if (Object.keys(changes).length) {
+            const onlyAvailability = Object.keys(changes).length === 1 && 'available' in changes;
+            await (0, audit_1.writeAudit)({
+                actor: req.admin,
+                action: onlyAvailability ? (item.available ? 'restocked' : 'sold_out') : 'updated',
+                entity: 'menu_item',
+                entityId: item.id,
+                meta: { name: item.name, changes },
+            });
+            (0, events_1.publishCafeEvent)('menu.updated', { itemId: item.id });
+        }
         res.json({ item });
     }
     catch (err) {
@@ -1223,6 +1380,14 @@ router.delete('/menu/items/:id', async (req, res, next) => {
             return res.status(404).json({ error: 'Menu item not found' });
         }
         await prisma_1.prisma.menuItem.delete({ where: { id: req.params.id } });
+        await (0, audit_1.writeAudit)({
+            actor: req.admin,
+            action: 'deleted',
+            entity: 'menu_item',
+            entityId: existing.id,
+            meta: { name: existing.name, price: existing.price },
+        });
+        (0, events_1.publishCafeEvent)('menu.updated', { itemId: existing.id });
         res.json({ ok: true });
     }
     catch (err) {
@@ -1354,15 +1519,25 @@ router.patch('/orders/:id', async (req, res, next) => {
             return res.status(404).json({ error: 'Order not found' });
         }
         const nextStatus = data.status ? (0, foodOrders_1.parseFoodOrderStatus)(data.status) : null;
-        const updated = await prisma_1.prisma.foodOrder.update({
-            where: { id: existing.id },
-            data: {
-                ...(nextStatus ? { status: nextStatus, ...(0, foodOrders_1.statusTimestamps)(nextStatus) } : {}),
-                ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
-            },
-            include: orderWithSessionInclude,
+        const updated = await prisma_1.prisma.$transaction(async (tx) => {
+            const row = await tx.foodOrder.update({
+                where: { id: existing.id },
+                data: {
+                    ...(nextStatus ? { status: nextStatus, ...(0, foodOrders_1.statusTimestamps)(nextStatus) } : {}),
+                    ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
+                },
+                include: orderWithSessionInclude,
+            });
+            if (nextStatus === client_1.FoodOrderStatus.CANCELLED && existing.status !== client_1.FoodOrderStatus.CANCELLED) {
+                await (0, stock_1.reverseStockForOrders)(tx, [existing.id], req.admin?.name);
+            }
+            return row;
         });
-        res.json({ order: (0, foodOrders_1.serializeFoodOrder)(updated) });
+        const payload = (0, foodOrders_1.serializeFoodOrder)(updated);
+        (0, events_1.publishCafeEvent)('order.updated', { order: payload, source: 'admin' });
+        if (updated.sessionId)
+            (0, events_1.publishCafeEvent)('session.updated', { sessionId: updated.sessionId });
+        res.json({ order: payload });
     }
     catch (err) {
         next(err);
@@ -1425,6 +1600,7 @@ router.patch('/sessions/:id', async (req, res, next) => {
             },
             include: foodOrders_1.sessionInclude,
         });
+        (0, events_1.publishCafeEvent)('session.updated', { sessionId: updated.id });
         res.json({ session: (0, foodOrders_1.serializeTableSession)(updated) });
     }
     catch (err) {
@@ -1448,6 +1624,7 @@ router.put('/catalog-holds/:key', async (req, res, next) => {
             create: { key: data.key, name: data.name, held: data.held },
             update: { name: data.name, held: data.held },
         });
+        (0, events_1.publishCafeEvent)('menu.updated', { catalogKey: hold.key });
         res.json({ hold });
     }
     catch (err) {

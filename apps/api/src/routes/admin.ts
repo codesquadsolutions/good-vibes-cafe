@@ -29,6 +29,12 @@ import {
   statusTimestamps,
 } from '../lib/foodOrders';
 import billingRouter from './billing';
+import opsRouter from './ops';
+import reportsRouter from './reports';
+import { publishCafeEvent, subscribeCafeEvents } from '../lib/events';
+import { reverseStockForOrders } from '../lib/stock';
+import { diffFields, writeAudit } from '../lib/audit';
+import { serializeWaiterCall } from '../lib/waiterCalls';
 
 const router = Router();
 
@@ -188,7 +194,25 @@ const createMenuItemSchema = z.object({
   gstRate: z.coerce.number().min(0).max(40).optional().default(5),
   priceIncludesGst: z.boolean().optional().default(true),
   hsn: z.string().trim().max(16).nullable().optional(),
+  stockItemId: z.string().uuid().nullable().optional(),
+  stockPerUnit: z.coerce.number().min(0).max(10000).optional().default(1),
 });
+
+const MENU_ITEM_AUDIT_FIELDS = [
+  'name',
+  'price',
+  'note',
+  'categoryId',
+  'active',
+  'available',
+  'catalogKey',
+  'gstRate',
+  'priceIncludesGst',
+  'hsn',
+  'stockItemId',
+  'stockPerUnit',
+  'sortOrder',
+];
 
 const updateMenuItemSchema = z.object({
   categoryId: z.string().uuid().optional(),
@@ -202,6 +226,8 @@ const updateMenuItemSchema = z.object({
   gstRate: z.coerce.number().min(0).max(40).optional(),
   priceIncludesGst: z.boolean().optional(),
   hsn: z.string().trim().max(16).nullable().optional(),
+  stockItemId: z.string().uuid().nullable().optional(),
+  stockPerUnit: z.coerce.number().min(0).max(10000).optional(),
 });
 
 const updateFoodOrderSchema = z.object({
@@ -276,6 +302,59 @@ router.post('/login', async (req, res, next) => {
 
 router.use(adminAuthMiddleware);
 router.use('/billing', billingRouter);
+router.use(opsRouter);
+router.use(reportsRouter);
+
+/** Server-sent events for live floor / kitchen / waiter alerts. */
+router.get('/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  res.write(`retry: 3000\nevent: connected\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
+
+  const unsubscribe = subscribeCafeEvents((event) => {
+    res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  });
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 20000);
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
+router.get('/waiter-calls', async (_req, res, next) => {
+  try {
+    const calls = await prisma.waiterCall.findMany({
+      where: { status: 'PENDING' },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    res.json({ calls: calls.map(serializeWaiterCall) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/waiter-calls/:id/attend', async (req: AuthedRequest, res, next) => {
+  try {
+    const call = await prisma.waiterCall.findUnique({ where: { id: req.params.id } });
+    if (!call) return res.status(404).json({ error: 'Call not found' });
+    const updated =
+      call.status === 'PENDING'
+        ? await prisma.waiterCall.update({
+            where: { id: call.id },
+            data: { status: 'ATTENDED', attendedAt: new Date(), attendedBy: req.admin?.name || null },
+          })
+        : call;
+    const payload = serializeWaiterCall(updated);
+    publishCafeEvent('waiter.updated', { call: payload });
+    res.json({ call: payload });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/me', async (req: AuthedRequest, res, next) => {
   try {
@@ -553,6 +632,26 @@ router.get('/stats', async (_req, res, next) => {
       prisma.foodOrder.count({ where: { status: { in: ACTIVE_KITCHEN_STATUSES } } }),
     ]);
 
+    const [kitchenByStatus, pendingWaiterCalls, lowStockCount] = await Promise.all([
+      prisma.foodOrder.groupBy({
+        by: ['status'],
+        where: { status: { in: ACTIVE_KITCHEN_STATUSES } },
+        _count: { _all: true },
+      }),
+      prisma.waiterCall.count({ where: { status: 'PENDING' } }),
+      prisma.stockItem.count({
+        where: { active: true, onHand: { lte: prisma.stockItem.fields.reorderLevel } },
+      }),
+    ]);
+    const kitchenCount = (status: FoodOrderStatus) =>
+      kitchenByStatus.find((row) => row.status === status)?._count._all ?? 0;
+    const kitchen = {
+      sent: kitchenCount(FoodOrderStatus.SENT),
+      preparing: kitchenCount(FoodOrderStatus.PREPARING),
+      ready: kitchenCount(FoodOrderStatus.READY),
+      total: activeKitchenOrders,
+    };
+
     const totalRedemptions = offers.reduce((sum, o) => sum + o.redemptionCount, 0);
 
     const weekTablesBooked = weekBookings.filter((b) => b.type === 'TABLE').length;
@@ -632,7 +731,10 @@ router.get('/stats', async (_req, res, next) => {
         guestsOnFloor,
         activeTableCount,
         occupancyPct: floorOccupancyPct,
+        waiterCalls: pendingWaiterCalls,
       },
+      kitchen,
+      lowStockCount,
       calendar,
     });
   } catch (err) {
@@ -1181,6 +1283,9 @@ router.get('/menu/categories', async (_req, res, next) => {
       include: {
         items: {
           orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+          include: {
+            stockItem: { select: { id: true, name: true, unit: true, onHand: true, reorderLevel: true, active: true } },
+          },
         },
       },
     });
@@ -1273,12 +1378,18 @@ router.delete('/menu/categories/:id', async (req, res, next) => {
   }
 });
 
-router.post('/menu/items', async (req, res, next) => {
+router.post('/menu/items', async (req: AuthedRequest, res, next) => {
   try {
     const data = createMenuItemSchema.parse(req.body);
     const category = await prisma.menuCategory.findUnique({ where: { id: data.categoryId } });
     if (!category) {
       return res.status(404).json({ error: 'Menu category not found' });
+    }
+    if (data.catalogKey) {
+      const clash = await prisma.menuItem.findUnique({ where: { catalogKey: data.catalogKey } });
+      if (clash) {
+        return res.status(409).json({ error: `QR key "${data.catalogKey}" is already used by ${clash.name}` });
+      }
     }
 
     const maxSort = await prisma.menuItem.aggregate({
@@ -1300,23 +1411,60 @@ router.post('/menu/items', async (req, res, next) => {
         gstRate: data.gstRate ?? 5,
         priceIncludesGst: data.priceIncludesGst ?? true,
         hsn: data.hsn ?? null,
+        stockItemId: data.stockItemId ?? null,
+        stockPerUnit: data.stockPerUnit ?? 1,
       },
       include: {
         category: { select: { id: true, name: true, slug: true } },
       },
     });
+    await writeAudit({
+      actor: req.admin,
+      action: 'created',
+      entity: 'menu_item',
+      entityId: item.id,
+      meta: { name: item.name, price: item.price, category: category.name },
+    });
+    publishCafeEvent('menu.updated', { itemId: item.id });
     res.status(201).json({ item });
   } catch (err) {
     next(err);
   }
 });
 
-router.patch('/menu/items/:id', async (req, res, next) => {
+router.get('/menu/items/:id/history', async (req, res, next) => {
+  try {
+    const entries = await prisma.auditLog.findMany({
+      where: { entity: 'menu_item', entityId: req.params.id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    res.json({
+      history: entries.map((e) => ({
+        id: e.id,
+        action: e.action,
+        userName: e.userName,
+        meta: e.meta,
+        createdAt: e.createdAt.toISOString(),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/menu/items/:id', async (req: AuthedRequest, res, next) => {
   try {
     const data = updateMenuItemSchema.parse(req.body);
     const existing = await prisma.menuItem.findUnique({ where: { id: req.params.id } });
     if (!existing) {
       return res.status(404).json({ error: 'Menu item not found' });
+    }
+    if (data.catalogKey && data.catalogKey !== existing.catalogKey) {
+      const clash = await prisma.menuItem.findUnique({ where: { catalogKey: data.catalogKey } });
+      if (clash) {
+        return res.status(409).json({ error: `QR key "${data.catalogKey}" is already used by ${clash.name}` });
+      }
     }
 
     if (data.categoryId) {
@@ -1340,18 +1488,32 @@ router.patch('/menu/items/:id', async (req, res, next) => {
         ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
         ...(data.priceIncludesGst !== undefined ? { priceIncludesGst: data.priceIncludesGst } : {}),
         ...(data.hsn !== undefined ? { hsn: data.hsn } : {}),
+        ...(data.stockItemId !== undefined ? { stockItemId: data.stockItemId } : {}),
+        ...(data.stockPerUnit !== undefined ? { stockPerUnit: data.stockPerUnit } : {}),
       },
       include: {
         category: { select: { id: true, name: true, slug: true } },
       },
     });
+    const changes = diffFields(existing, item, MENU_ITEM_AUDIT_FIELDS);
+    if (Object.keys(changes).length) {
+      const onlyAvailability = Object.keys(changes).length === 1 && 'available' in changes;
+      await writeAudit({
+        actor: req.admin,
+        action: onlyAvailability ? (item.available ? 'restocked' : 'sold_out') : 'updated',
+        entity: 'menu_item',
+        entityId: item.id,
+        meta: { name: item.name, changes } as Prisma.InputJsonValue,
+      });
+      publishCafeEvent('menu.updated', { itemId: item.id });
+    }
     res.json({ item });
   } catch (err) {
     next(err);
   }
 });
 
-router.delete('/menu/items/:id', async (req, res, next) => {
+router.delete('/menu/items/:id', async (req: AuthedRequest, res, next) => {
   try {
     const existing = await prisma.menuItem.findUnique({ where: { id: req.params.id } });
     if (!existing) {
@@ -1359,6 +1521,14 @@ router.delete('/menu/items/:id', async (req, res, next) => {
     }
 
     await prisma.menuItem.delete({ where: { id: req.params.id } });
+    await writeAudit({
+      actor: req.admin,
+      action: 'deleted',
+      entity: 'menu_item',
+      entityId: existing.id,
+      meta: { name: existing.name, price: existing.price },
+    });
+    publishCafeEvent('menu.updated', { itemId: existing.id });
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -1484,7 +1654,7 @@ router.get('/orders', async (req, res, next) => {
   }
 });
 
-router.patch('/orders/:id', async (req, res, next) => {
+router.patch('/orders/:id', async (req: AuthedRequest, res, next) => {
   try {
     const data = updateFoodOrderSchema.parse(req.body);
     const existing = await prisma.foodOrder.findUnique({
@@ -1496,15 +1666,24 @@ router.patch('/orders/:id', async (req, res, next) => {
     }
 
     const nextStatus = data.status ? parseFoodOrderStatus(data.status) : null;
-    const updated = await prisma.foodOrder.update({
-      where: { id: existing.id },
-      data: {
-        ...(nextStatus ? { status: nextStatus, ...statusTimestamps(nextStatus) } : {}),
-        ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
-      },
-      include: orderWithSessionInclude,
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.foodOrder.update({
+        where: { id: existing.id },
+        data: {
+          ...(nextStatus ? { status: nextStatus, ...statusTimestamps(nextStatus) } : {}),
+          ...(data.adminNotes !== undefined ? { adminNotes: data.adminNotes } : {}),
+        },
+        include: orderWithSessionInclude,
+      });
+      if (nextStatus === FoodOrderStatus.CANCELLED && existing.status !== FoodOrderStatus.CANCELLED) {
+        await reverseStockForOrders(tx, [existing.id], req.admin?.name);
+      }
+      return row;
     });
-    res.json({ order: serializeFoodOrder(updated) });
+    const payload = serializeFoodOrder(updated);
+    publishCafeEvent('order.updated', { order: payload, source: 'admin' });
+    if (updated.sessionId) publishCafeEvent('session.updated', { sessionId: updated.sessionId });
+    res.json({ order: payload });
   } catch (err) {
     next(err);
   }
@@ -1567,6 +1746,7 @@ router.patch('/sessions/:id', async (req, res, next) => {
       },
       include: sessionInclude,
     });
+    publishCafeEvent('session.updated', { sessionId: updated.id });
     res.json({ session: serializeTableSession(updated) });
   } catch (err) {
     next(err);
@@ -1590,6 +1770,7 @@ router.put('/catalog-holds/:key', async (req, res, next) => {
       create: { key: data.key, name: data.name, held: data.held },
       update: { name: data.name, held: data.held },
     });
+    publishCafeEvent('menu.updated', { catalogKey: hold.key });
     res.json({ hold });
   } catch (err) {
     next(err);

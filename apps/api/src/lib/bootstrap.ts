@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from './prisma';
+import { writeAudit } from './audit';
 
 /** Legacy slugs → current brand spaces (COMET / COSMO / MARS / ORBIT). */
 const SPACE_SLUG_ALIASES: Record<string, string> = {
@@ -61,186 +62,264 @@ export const TIME_SLOTS = [
   '21:00',
 ];
 
-/** Seeded once from the printed cafe menu flyers (menu 1 + menu 2). */
+/** Cafe menu (Good_Vibes_Italian_Editable_Menu deck). `aliases` = earlier names of the same dish. */
+export type DefaultMenuItem = {
+  name: string;
+  price?: number | null;
+  note?: string;
+  aliases?: string[];
+};
+
+/** catalogKey the QR order app uses for sold-out, stock and happy-hour lookups. */
+export function menuItemKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+}
+
 export const DEFAULT_MENU: Array<{
   slug: string;
   name: string;
   note?: string;
   sortOrder: number;
-  items: Array<{ name: string; price?: number | null; note?: string }>;
+  items: DefaultMenuItem[];
 }> = [
-  {
-    slug: 'thin-crust-pizzas',
-    name: 'Thin Crust Italian Pizzas',
-    note: '100% Vegetarian · Medium · Add on veg Rs 29 · Extra cheese Rs 49',
-    sortOrder: 1,
-    items: [
-      { name: 'Margherita Pizza', price: 149, note: 'Cheese, oregano, chilli flakes' },
-      { name: 'Cheese and Corn Pizza', price: 189, note: 'Cheese, bell pepper, corn' },
-      { name: 'Oriental Magic', price: 199, note: 'Cheese, bell pepper, jalapeño' },
-      { name: 'Exotic Veggie Pizza', price: 199, note: 'Cheese, bell pepper, zucchini, olives' },
-      { name: 'Classic Mushroom Pizza', price: 199, note: 'Cheese, mushroom, onion, garlic' },
-      { name: 'Veggie Paradise Pizza', price: 199, note: 'Cheese, bell pepper, olives, corn' },
-      { name: 'Hit Hot Pizza', price: 219, note: 'Cheese, onion, green chilli, bell pepper, garlic' },
-      { name: 'Hawaiian Pizza', price: 229, note: 'Cheese, pineapple, bell pepper, paneer, corn' },
-      { name: 'Cottage House Pizza', price: 229, note: 'Cheese, bell pepper, jalapeño, paneer, corn' },
-      { name: 'Calzone Pizza', price: 249, note: 'Cheese, zucchini, mushroom, bell pepper, oregano' },
-      {
-        name: 'Good Vibes House Special 12 Inch',
-        price: 249,
-        note: 'Cheese, onion, bell pepper, garlic, mushroom, jalapeño, corn',
-      },
-      { name: 'Add On Veg', price: 29 },
-      { name: 'Extra Cheese', price: 49 },
-    ],
-  },
-  {
-    slug: 'coffee',
-    name: 'Coffee',
-    sortOrder: 2,
-    items: [
-      { name: 'Hot Chocolate Drink', price: 99 },
-      { name: 'Latte', price: 99 },
-      { name: 'Cappuccino', price: 99 },
-      { name: 'Mochaccino', price: 149 },
-    ],
-  },
-  {
-    slug: 'tea',
-    name: 'Tea',
-    sortOrder: 3,
-    items: [
-      { name: 'Hot Green Tea Pot', price: 79 },
-      { name: 'Darjeeling Black Tea', price: 79 },
-      { name: 'Masala Chai', price: 69 },
-      { name: 'Iced Mint Tea', price: 89 },
-      { name: 'Iced Lime Tea', price: 89 },
-      { name: 'Hot Ginger Honey Lemon Tea', price: 129 },
-    ],
-  },
-  {
-    slug: 'momos',
-    name: 'Momos (Fried)',
-    sortOrder: 4,
-    items: [
-      { name: 'Mix Veg', price: 99 },
-      { name: 'Cheese & Corn', price: 99 },
-      { name: 'Paneer', price: 99 },
-      { name: 'Soup of the Day', price: 99 },
-      { name: 'Extra Dip', price: 19 },
-    ],
-  },
-  {
-    slug: 'my-start-off',
-    name: 'My Start Off',
-    sortOrder: 5,
-    items: [
-      { name: 'Veggie Slider', price: 59 },
-      { name: 'Smileys', price: 89 },
-      { name: 'French Fries', price: 109 },
-      { name: 'Garlic Bread', price: 109 },
-      { name: 'Chilli Garlic Cheese Toast', price: 129 },
-      { name: 'Masala Fries', price: 129 },
-      { name: 'Potato Wedges', price: 129 },
-      { name: 'Crispy Bites', price: 129 },
-      { name: 'Cheesy Shotz', price: 149 },
-      { name: 'Cheese Nachos', price: 179 },
-      { name: 'Cheese Garlic Bread', price: 189 },
-      { name: 'Tomato Bruschetta', price: 199 },
-      { name: 'Double Decker Nachos', price: 229 },
-    ],
-  },
-  {
-    slug: 'pasta',
-    name: 'Pasta',
-    sortOrder: 6,
-    items: [
-      {
-        name: 'Aglio Olio (Spaghetti)',
-        price: 199,
-        note: 'Tossed with olive oil, garlic & punch of chilli flakes',
-      },
-      { name: 'Pasta Arabiatta', price: 199, note: 'Made of red sauce & veggies' },
-      { name: 'Pasta Alferdo', price: 229, note: 'Made of white sauce, babycorn & mushroom' },
-      { name: 'Pasta Pink Sauce', price: 229, note: 'Fusion of white & red sauce & veggies' },
-      {
-        name: 'Pasta Lasagne',
-        price: 249,
-        note: 'Loads of layers of cheese & veggies baked to perfection',
-      },
-      {
-        name: 'Pasta Good Vibes Mafia',
-        price: 249,
-        note: 'Fusion of Indian & oriental flavours',
-      },
-      { name: 'Pasta Pesto', price: 249, note: 'Fusion of basil, nuts & olive oil' },
-    ],
-  },
-  {
-    slug: 'thirst-quenchers',
-    name: 'Thirst Quenchers',
-    sortOrder: 7,
-    items: [
-      { name: 'Lime Cooler', price: 69 },
-      { name: 'Fresh Lime Soda', price: 89 },
-      { name: 'Mint Lime Soda', price: 89 },
-      { name: 'Ginger Lime Soda', price: 99 },
-      { name: 'Cold Coffee', price: 129 },
-      { name: 'Seasonal Fresh Fruit Juice', price: 99 },
-      { name: 'Mint Mojito Moctail', price: 149 },
-      { name: 'Flavoured Ice Cream Shake', price: 149 },
-      { name: 'Blue Pearl Moctail', price: 159 },
-      { name: 'Oreo Shake', price: 159 },
-      { name: 'KitKat Shake', price: 169 },
-      { name: 'Nutella Shake', price: 169 },
-      { name: 'Brownie Shake', price: 169 },
-      { name: 'ABC Blend', price: 169 },
-      { name: 'Yogic Drink', price: 199 },
-      { name: 'Date and Nuts Smoothie', price: 189 },
-      { name: 'Peanut Butter Smoothie', price: 189 },
-    ],
-  },
   {
     slug: 'burgers',
     name: 'Burgers',
-    sortOrder: 8,
+    sortOrder: 1,
     items: [
-      { name: 'Veg Fusion Burger', price: 99 },
-      { name: 'Paneer Burger', price: 149 },
-      { name: 'Thandoori Burger', price: 159 },
-      { name: 'Loaded Burger with Cheese', price: 189 },
+      { name: 'Aloo Tikki Burger', price: 99 },
+      { name: 'Veg Fusion Burger', price: 139 },
+      { name: 'Paneer Burger', price: 159 },
+      {
+        name: 'Cheese Loaded Burger with Fries',
+        price: 199,
+        aliases: ['Loaded Burger with Cheese'],
+      },
+      { name: 'Extra Cheese', price: 39 },
     ],
   },
   {
     slug: 'sandwich',
     name: 'Sandwich',
+    sortOrder: 2,
+    items: [
+      { name: 'TOC (Tomato, Onion, Cucumber)', price: 119 },
+      { name: 'Aloo Tikki Sandwich', price: 129 },
+      { name: 'Garlic and Mushroom', price: 149 },
+      { name: 'Mix Veg Sandwich', price: 149 },
+      { name: 'Cheesy Corn Mayo', price: 169 },
+      { name: 'Spicy Paneer Sandwich', price: 169 },
+      { name: 'Grilled Veg and Cheese', price: 169, aliases: ['Grilled Veg'] },
+      { name: 'Club Sandwich', price: 199, note: 'Ask us to customise the veggies / stuffing' },
+    ],
+  },
+  {
+    slug: 'momos',
+    name: 'Momos (Fried / Steamed)',
+    sortOrder: 3,
+    items: [
+      { name: 'Mix Veg', price: 119 },
+      { name: 'Cheese & Corn', price: 129 },
+      { name: 'Paneer', price: 129 },
+    ],
+  },
+  {
+    slug: 'my-start-off',
+    name: 'My Start Off',
+    sortOrder: 4,
+    items: [
+      { name: 'Smileys', price: 99 },
+      { name: 'French Fries', price: 129 },
+      { name: 'Masala Fries', price: 129 },
+      { name: 'Crispy Bites', price: 129 },
+      { name: 'Garlic Bread', price: 129 },
+      { name: 'Potato Wedges', price: 139 },
+      { name: 'Cheesy Shotz', price: 149 },
+      { name: 'Tomato Bruschetta', price: 149 },
+      { name: 'Mushroom Bruschetta', price: 149 },
+      { name: 'Cheese Garlic Bread', price: 179 },
+      { name: 'Chilli Garlic Cheese Toast', price: 179 },
+      { name: 'Cheese Nachos', price: 189 },
+      { name: 'Double Decker Cheese Nachos', price: 229, aliases: ['Double Decker Nachos'] },
+    ],
+  },
+  {
+    slug: 'thin-crust-pizzas',
+    name: 'Thin Crust Italian Pizzas',
+    note: '100% Vegetarian · Thin crust, stretched to order',
+    sortOrder: 5,
+    items: [
+      { name: 'Margherita Pizza', price: 149, note: 'Cheese, oregano, chilli flakes' },
+      { name: 'Cheese and Corn Pizza', price: 179, note: 'Cheese, bell pepper, corn' },
+      { name: 'Oriental Magic', price: 199, note: 'Cheese, bell pepper, jalapeño' },
+      { name: 'Exotic Veggie Pizza', price: 219, note: 'Cheese, bell pepper, zucchini, olives' },
+      { name: 'Classic Mushroom Pizza', price: 219, note: 'Cheese, mushroom, onion, garlic' },
+      { name: 'Veggie Paradise Pizza', price: 219, note: 'Cheese, bell pepper, olives, corn' },
+      { name: 'Hit Hot Pizza', price: 219, note: 'Cheese, onion, green chilli, bell pepper, garlic' },
+      { name: 'Hawaiian Pizza', price: 229, note: 'Cheese, pineapple, bell pepper, paneer, corn' },
+      { name: 'Cottage House Pizza', price: 229, note: 'Cheese, bell pepper, jalapeño, paneer, corn' },
+      {
+        name: 'Good Vibes House Special 12 Inch (6 Slices)',
+        price: 259,
+        note: 'Cheese, onion, bell pepper, garlic, mushroom, jalapeño, corn',
+        aliases: ['Good Vibes House Special 12 Inch'],
+      },
+    ],
+  },
+  {
+    slug: 'pasta',
+    name: 'Pasta',
+    note: 'Choose your pasta: Penne / Spaghetti / Rotini',
+    sortOrder: 6,
+    items: [
+      {
+        name: 'Aglio e Olio',
+        price: 199,
+        note: 'Garlic, olive oil, red pepper flakes and parsley — a simple Italian classic, traditionally with spaghetti',
+        aliases: ['Aglio Olio (Spaghetti)'],
+      },
+      {
+        name: 'Mamarose (Pink Sauce)',
+        price: 229,
+        note: 'Creamy and tangy tomato sauce — rich and comforting',
+        aliases: ['Pasta Pink Sauce'],
+      },
+      {
+        name: 'Arrabbiata',
+        price: 229,
+        note: 'Bold, spicy tomato sauce with garlic and red chillies — "arrabbiata" means angry',
+        aliases: ['Pasta Arabiatta'],
+      },
+      {
+        name: 'Alfredo',
+        price: 239,
+        note: 'Rich, creamy sauce of butter, cream and cheese',
+        aliases: ['Pasta Alferdo'],
+      },
+      {
+        name: 'Pasta Lasagne',
+        price: 249,
+        note: 'Layers of pasta, rich tomato sauce, creamy cheese and seasoned vegetables, baked golden',
+      },
+      {
+        name: 'Creamy Pesto',
+        price: 249,
+        note: 'Fresh basil, garlic, pine nuts, parmesan and olive oil, blended creamy',
+        aliases: ['Pasta Pesto'],
+      },
+      {
+        name: 'Good Vibes Mafia Pasta',
+        price: 249,
+        note: 'Our signature Indian-fusion pasta — spicy, sweet and tangy tomato sauce',
+        aliases: ['Pasta Good Vibes Mafia'],
+      },
+    ],
+  },
+  {
+    slug: 'coffee',
+    name: 'Hot Coffee',
+    sortOrder: 7,
+    items: [
+      { name: 'Espresso', price: 59 },
+      { name: 'Americano', price: 79 },
+      { name: 'Cappuccino', price: 109 },
+      { name: 'Latte', price: 109 },
+      { name: 'Hot Chocolate', price: 129, aliases: ['Hot Chocolate Drink'] },
+      { name: 'Mochaccino', price: 149 },
+    ],
+  },
+  {
+    slug: 'tea',
+    name: 'Hot Tea',
+    sortOrder: 8,
+    items: [
+      { name: 'Masala Chai', price: 59 },
+      { name: 'Green Tea Pot', price: 89, aliases: ['Hot Green Tea Pot'] },
+      { name: 'Black Tea Pot', price: 89, aliases: ['Darjeeling Black Tea'] },
+      { name: 'Hot Ginger & Lemon Tea', price: 119, aliases: ['Hot Ginger Honey Lemon Tea'] },
+    ],
+  },
+  {
+    slug: 'ice-cream-shakes',
+    name: 'Ice Cream Shakes',
     sortOrder: 9,
     items: [
-      { name: 'TOC (Tomato, Onion, Cucumber)', price: 109 },
-      { name: 'Chilli Cheese', price: 109 },
-      { name: 'Mix Veg Sandwich', price: 129 },
-      { name: 'Aloo Tikki Sandwich', price: 129 },
-      { name: 'Garlic and Mushroom', price: 139 },
-      { name: 'Spicy Paneer Sandwich', price: 169 },
-      { name: 'Cheesy Corn Mayo', price: 179 },
-      { name: 'Grilled Veg', price: 189 },
-      { name: 'Club Sandwich', price: 199 },
+      { name: 'Vanilla Shake', price: 89 },
+      { name: 'Chocolate Shake', price: 99 },
+      { name: 'Strawberry Shake', price: 99 },
+      { name: 'Blackcurrant Shake', price: 109 },
+      { name: 'Butterscotch Shake', price: 109 },
+    ],
+  },
+  {
+    slug: 'iced-tea-coffee',
+    name: 'Iced Tea / Coffee',
+    sortOrder: 10,
+    items: [
+      { name: 'Iced Lime Tea', price: 89 },
+      { name: 'Iced Mint Tea', price: 89 },
+      { name: 'Iced Americano', price: 89 },
+      { name: 'Iced Mocha', price: 129 },
+      { name: 'Iced Spanish Latte', price: 129 },
+      { name: 'Cold Coffee', price: 139 },
+    ],
+  },
+  {
+    slug: 'thick-shakes-smoothies',
+    name: 'Thick Milkshakes & Smoothies',
+    sortOrder: 11,
+    items: [
+      { name: 'Oreo Thick Shake', price: 129, aliases: ['Oreo Shake'] },
+      { name: 'KitKat Thick Shake', price: 139, aliases: ['KitKat Shake'] },
+      { name: 'Nutella Thick Shake', price: 139, aliases: ['Nutella Shake'] },
+      { name: 'Brownie Thick Shake', price: 149, aliases: ['Brownie Shake'] },
+      { name: 'Peanut Butter Smoothie', price: 149 },
+      { name: 'Date & Nut Smoothie', price: 149, aliases: ['Date and Nuts Smoothie'] },
+    ],
+  },
+  {
+    slug: 'lemonades',
+    name: 'Lemonades',
+    sortOrder: 12,
+    items: [
+      { name: 'Lime Cooler', price: 69 },
+      { name: 'Fresh Lime Soda', price: 99 },
+      { name: 'Mint Lime Soda', price: 99 },
+      { name: 'Ginger Lime Soda', price: 99 },
+      { name: 'Mint Mojito Mocktail', price: 149, aliases: ['Mint Mojito Moctail'] },
+      { name: 'Blue Ocean Mocktail', price: 149, aliases: ['Blue Pearl Moctail'] },
     ],
   },
   {
     slug: 'sweet-endings',
     name: 'Sweet Endings',
-    note: 'Cheesecake, tres leches & other desserts on display · Special natural ice cream on display',
-    sortOrder: 10,
+    note: 'Dolce vita — end on a sweet note',
+    sortOrder: 13,
     items: [
       { name: 'Organic Cookies', price: 20 },
-      { name: 'Cohco Lava', price: 89 },
-      { name: 'Cheese Cake', price: null, note: 'On display' },
-      { name: 'Tres Leches & Other Desserts', price: null, note: 'On display' },
-      { name: 'Special Natural Ice Cream', price: null, note: 'On display' },
+      { name: 'Mousse', price: 79 },
+      { name: 'Choco Lava', price: 89, aliases: ['Cohco Lava'] },
+      { name: 'Jar Cake', price: 99, note: 'Blueberry, strawberry, chocolate, red velvet' },
+      { name: 'Chocolate Brownie', price: 129 },
+      { name: 'Brownie with Ice Cream & Hot Chocolate Syrup', price: 149 },
+      { name: 'Cheese Cake', price: 149, note: 'Blueberry, strawberry, mango' },
+      { name: 'Tiramisu', price: 149 },
     ],
   },
 ];
+
+/** Dishes added after the first seed; each is inserted into an existing menu once. */
+const ADDED_MENU_ITEMS: Array<{ categorySlug: string; name: string; sortOrder: number }> = [
+  { categorySlug: 'burgers', name: 'Aloo Tikki Burger', sortOrder: 0 },
+];
+
+/** Category slugs from the earlier flyer menu that the deck no longer uses. */
+export const RETIRED_MENU_CATEGORY_SLUGS = ['thirst-quenchers'];
 
 /** Default dining tables per space slug (only seeded when that space has zero tables). */
 export const DEFAULT_TABLES_BY_SPACE: Record<string, Array<{ label: string; seats: number }>> = {
@@ -373,6 +452,7 @@ export async function ensureDefaultData() {
           items: {
             create: category.items.map((item, index) => ({
               name: item.name,
+              catalogKey: menuItemKey(item.name),
               price: item.price ?? null,
               note: item.note || null,
               sortOrder: index + 1,
@@ -385,5 +465,38 @@ export async function ensureDefaultData() {
       });
     }
     console.log(`Seeded ${DEFAULT_MENU.length} menu categories from cafe flyers`);
+  }
+
+  // The audit row marks an addition as done, so an admin delete isn't undone on restart.
+  for (const added of ADDED_MENU_ITEMS) {
+    const catalogKey = menuItemKey(added.name);
+    const done = await prisma.auditLog.findFirst({
+      where: { action: 'menu.seed_add', entity: 'menu_item', entityId: catalogKey },
+      select: { id: true },
+    });
+    if (done) continue;
+    const existing = await prisma.menuItem.findUnique({ where: { catalogKey }, select: { id: true } });
+    if (!existing) {
+      const category = await prisma.menuCategory.findUnique({ where: { slug: added.categorySlug } });
+      if (!category) continue;
+      const item = DEFAULT_MENU.find((c) => c.slug === added.categorySlug)?.items.find(
+        (i) => i.name === added.name,
+      );
+      await prisma.menuItem.create({
+        data: {
+          categoryId: category.id,
+          name: added.name,
+          catalogKey,
+          price: item?.price ?? null,
+          note: item?.note || null,
+          sortOrder: added.sortOrder,
+          active: true,
+          gstRate: 5,
+          priceIncludesGst: true,
+        },
+      });
+      console.log(`Added ${added.name} to the menu`);
+    }
+    await writeAudit({ action: 'menu.seed_add', entity: 'menu_item', entityId: catalogKey });
   }
 }

@@ -223,4 +223,57 @@ export const adminApi = {
     return request(`/api/admin/billing/today${q ? `?${q}` : ''}`);
   },
   billingBill: (id) => request(`/api/admin/billing/sessions/${id}/bill`),
+
+  waiterCalls: () => request('/api/admin/waiter-calls'),
+  attendWaiterCall: (id) => request(`/api/admin/waiter-calls/${id}/attend`, { method: 'POST' }),
+
+  menuItemHistory: (id) => request(`/api/admin/menu/items/${id}/history`),
+
+  happyHours: () => request('/api/admin/happy-hours'),
+  createHappyHour: (data) =>
+    request('/api/admin/happy-hours', { method: 'POST', body: JSON.stringify(data) }),
+  updateHappyHour: (id, data) =>
+    request(`/api/admin/happy-hours/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteHappyHour: (id) => request(`/api/admin/happy-hours/${id}`, { method: 'DELETE' }),
+
+  inventory: () => request('/api/admin/inventory'),
+  inventoryOptions: () => request('/api/admin/inventory/options'),
+  createStockItem: (data) =>
+    request('/api/admin/inventory', { method: 'POST', body: JSON.stringify(data) }),
+  updateStockItem: (id, data) =>
+    request(`/api/admin/inventory/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteStockItem: (id) => request(`/api/admin/inventory/${id}`, { method: 'DELETE' }),
+  adjustStock: (id, data) =>
+    request(`/api/admin/inventory/${id}/adjust`, { method: 'POST', body: JSON.stringify(data) }),
+  stockMovements: (id) => request(`/api/admin/inventory/${id}/movements`),
+
+  reports: (from, to) => {
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return request(`/api/admin/reports?${params.toString()}`);
+  },
+  gstPack: (year, month) => request(`/api/admin/gst/pack?year=${year}&month=${month}`),
+  downloadGstFile: async (year, month, name) => {
+    const token = getToken();
+    const res = await fetch(
+      `${API_BASE}/api/admin/gst/pack/file?year=${year}&month=${month}&name=${encodeURIComponent(name)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `Download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gst-${year}-${String(month).padStart(2, '0')}-${name}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 };
+
+export { API_BASE };

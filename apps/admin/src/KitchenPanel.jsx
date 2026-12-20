@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, ChefHat, MoreVertical, Volume2 } from 'lucide-react';
 import { adminApi } from './lib/api';
+import { useLiveRefresh } from './lib/realtime';
+import StationHeatBadge from './StationHeatBadge';
 
 const STATUS_FLOW = {
   sent: { next: 'preparing', label: 'Start preparing', short: 'Start' },
@@ -21,7 +23,7 @@ function money(n) {
 function modeLabel(order) {
   if (order.mode === 'dine') {
     const round = order.round ? ` · R${order.round}` : '';
-    return `Table ${order.tableNumber || '?'}${round}`;
+    return order.tableNumber ? `Table ${order.tableNumber}${round}` : 'Dine in';
   }
   if (order.mode === 'pickup') return 'Pickup';
   if (order.mode === 'delivery') return 'Delivery';
@@ -234,15 +236,20 @@ export default function KitchenPanel({ onError }) {
 
   useEffect(() => {
     load();
-    const poll = setInterval(() => load({ silent: true }), 3000);
     const clock = setInterval(() => setNow(Date.now()), 1000);
     return () => {
-      clearInterval(poll);
       clearInterval(clock);
       if (alertTimer.current) window.clearTimeout(alertTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [soundOn]);
+  }, []);
+
+  const live = useLiveRefresh(() => load({ silent: true }), {
+    types: ['order.created', 'order.updated', 'session.updated'],
+    fastMs: 3000,
+    slowMs: 20000,
+    debounceMs: 120,
+  });
 
   const columns = useMemo(() => {
     void now;
@@ -297,8 +304,14 @@ export default function KitchenPanel({ onError }) {
             <ChefHat size={20} className="kitchen-title-icon" aria-hidden="true" />
             Kitchen
           </h1>
-          <p>Live tickets · bell + vibrate on new orders</p>
+          <p>{live ? 'Live tickets' : 'Tickets refresh every few seconds'} · bell + vibrate on new orders</p>
         </div>
+        <StationHeatBadge
+          sent={counts.sent || 0}
+          preparing={counts.preparing || 0}
+          ready={counts.ready || 0}
+          compact
+        />
         <div className="stage-actions kitchen-sound-actions">
           <button
             type="button"

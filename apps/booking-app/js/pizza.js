@@ -4,8 +4,8 @@
    adding a topping reveals the next pieces and removing hides the last.
 ------------------------------------------------------------------- */
 (function () {
-  const PER_COUNT = { mozzarella: 40, pepperoni: 8, mushroom: 8, olives: 10, basil: 6, peppers: 10, onion: 8, tomato: 8 };
-  const DRAW_ORDER = ['mozzarella', 'tomato', 'mushroom', 'onion', 'peppers', 'pepperoni', 'olives', 'basil'];
+  const PER_COUNT = { mozzarella: 40, zucchini: 8, mushroom: 8, olives: 10, basil: 6, peppers: 10, onion: 8, tomato: 8 };
+  const DRAW_ORDER = ['mozzarella', 'tomato', 'zucchini', 'mushroom', 'onion', 'peppers', 'olives', 'basil'];
   const MAX = 3;
 
   function rng(seed) {
@@ -49,7 +49,7 @@
 
   const SHAPES = {
     mozzarella: p => `<rect x="-8" y="-1.6" width="16" height="3.2" rx="1.6" fill="${p.v > 0.5 ? '#fff7e2' : '#f4e7c3'}" stroke="rgba(150,110,40,.25)" stroke-width=".5"/>`,
-    pepperoni: p => `<g transform="scale(1.2)"><circle r="13" fill="#b5271d" stroke="#8c1b14" stroke-width="1.4"/><circle r="9.5" fill="#c43328" opacity=".7"/><circle cx="-4" cy="-3" r="1.6" fill="#8c1b14"/><circle cx="4" cy="2" r="1.4" fill="#8c1b14"/><circle cx="-1" cy="6" r="1.2" fill="#8c1b14"/><circle cx="5" cy="-5" r="1.1" fill="#8c1b14"/></g>`,
+    zucchini: () => `<circle r="12" fill="#2f6b2a" stroke="#1f4d1c" stroke-width="1"/><circle r="10" fill="#e3ecb0"/><circle r="6.5" fill="#d2df93" opacity=".8"/><circle cx="-3" cy="-2.5" r="1.1" fill="#b9c873"/><circle cx="3" cy="-2" r="1.1" fill="#b9c873"/><circle cx="0" cy="3.4" r="1.1" fill="#b9c873"/>`,
     mushroom: () => `<path d="M-12 3 C-13 -10 13 -10 12 3 L5.5 3 L5.5 11 C5.5 12.5 -5.5 12.5 -5.5 11 L-5.5 3 Z" fill="#f1e8d7" stroke="#c9b995" stroke-width="1.2"/><path d="M-9 -1 C-6 -6 6 -6 9 -1" fill="none" stroke="#d9cbae" stroke-width="1.2"/>`,
     olives: () => `<circle r="6.4" fill="none" stroke="#1f1f27" stroke-width="4.6"/><circle r="9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1"/>`,
     basil: () => `<path d="M0 -15 C11 -10 13 7 0 15 C-13 7 -11 -10 0 -15 Z" fill="#3f9140" stroke="#2c6b2e" stroke-width="1"/><path d="M0 -12 L0 14" stroke="#7ac26d" stroke-width="1.3"/><path d="M0 -3 L6 -8 M0 3 L-6 -2 M0 -3 L-6 -8 M0 3 L6 -2" stroke="#6bb25f" stroke-width=".9" fill="none"/>`,
@@ -166,7 +166,7 @@
     } else if (id === 'basil') {
       inner = `<g transform="rotate(-25) scale(1.05)">${SHAPES.basil({})}</g>`;
     } else {
-      inner = `<g transform="scale(${id === 'pepperoni' ? 0.88 : 1.2})">${SHAPES[id]({})}</g>`;
+      inner = `<g transform="scale(1.2)">${SHAPES[id]({})}</g>`;
     }
     return `<svg viewBox="-17 -17 34 34" aria-hidden="true">${inner}</svg>`;
   }

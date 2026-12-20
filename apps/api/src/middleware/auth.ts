@@ -11,7 +11,7 @@ export interface AdminTokenPayload {
   menuAccess?: AdminMenuKey[];
 }
 
-export interface AuthedRequest extends Request {
+export interface AuthedRequest extends Request<Record<string, string>> {
   admin?: AdminTokenPayload;
 }
 
@@ -34,6 +34,28 @@ export function adminAuthMiddleware(req: AuthedRequest, res: Response, next: Nex
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
+}
+
+/** Restrict a route to users who can open the given admin tab. */
+export function requireMenuAccess(menu: AdminMenuKey) {
+  return async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    const admin = req.admin;
+    if (!admin) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    try {
+      const row = await prisma.adminUser.findUnique({ where: { id: admin.sub } });
+      if (!row) {
+        return res.status(401).json({ error: 'Admin account no longer exists' });
+      }
+      if (!canAccessMenu(row.role, row.menuAccess, menu)) {
+        return res.status(403).json({ error: 'You do not have access to this section' });
+      }
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
 }
 
 /** Restrict a route to OWNER or users with the users menu permission. */

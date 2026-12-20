@@ -1,14 +1,76 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { gsap, useGSAP } from '../lib/gsap';
-import { SPACES } from '../data/cafeData';
+import { REAL_PHOTOS, SPACES } from '../data/cafeData';
+import { api } from '../lib/api';
 import PhotoSlider from './PhotoSlider';
+
+function capacityLabel(space) {
+  const min = Number(space.minGuests) || 1;
+  return min > 1 ? `${min} to ${space.capacity} guests` : `Up to ${space.capacity} guests`;
+}
+
+/** Admin spaces (DB) + curated photos/copy from cafeData for slugs we have assets for. */
+function toDisplaySpaces(apiSpaces) {
+  return apiSpaces.map((space, i) => {
+    const curated = SPACES.find((s) => s.slug === space.slug);
+    const index = String(i + 1).padStart(2, '0');
+
+    if (curated) {
+      return {
+        ...curated,
+        index,
+        name: space.name || curated.name,
+        mood: space.tagline || curated.mood,
+        capacity: capacityLabel(space),
+      };
+    }
+
+    const photo = REAL_PHOTOS[i % REAL_PHOTOS.length];
+    const inset = REAL_PHOTOS[(i + 1) % REAL_PHOTOS.length];
+    const tableCount = space.tables?.length || 0;
+
+    return {
+      slug: space.slug,
+      index,
+      name: space.name,
+      mood: space.tagline,
+      capacity: capacityLabel(space),
+      description: `A space for up to ${space.capacity} guests at Good Vibes Cafe, Bhogadi${
+        tableCount ? `, with ${tableCount} table${tableCount === 1 ? '' : 's'} ready to reserve` : ''
+      }. Pick a slot and we'll have it set up for you.`,
+      mainImg: photo.src,
+      mainImgSmall: photo.srcSmall,
+      secondaryImg: inset.srcSmall,
+      alt: `${space.name} at Good Vibes Cafe`,
+      secondaryAlt: inset.alt,
+      bestFor: space.bookableForEvents
+        ? 'Tables, celebrations, meetings & events'
+        : 'Table reservations',
+      defaultType: 'TABLE',
+    };
+  });
+}
 
 export default function SpaceWalkthrough({ onSelectSpace }) {
   const sectionRef = useRef(null);
   const pinnedRef = useRef(null);
   const trackRef = useRef(null);
   const progressRef = useRef(null);
+  const [spaces, setSpaces] = useState(SPACES);
+
+  useEffect(() => {
+    api
+      .getSpaces()
+      .then((res) => {
+        if (Array.isArray(res?.spaces) && res.spaces.length > 0) {
+          setSpaces(toDisplaySpaces(res.spaces));
+        }
+      })
+      .catch(() => {
+        // keep static SPACES fallback
+      });
+  }, []);
 
   useGSAP(
     () => {
@@ -74,7 +136,7 @@ export default function SpaceWalkthrough({ onSelectSpace }) {
         });
       });
     },
-    { scope: sectionRef },
+    { scope: sectionRef, dependencies: [spaces], revertOnUpdate: true },
   );
 
   return (
@@ -82,7 +144,9 @@ export default function SpaceWalkthrough({ onSelectSpace }) {
       <div className="spaces-pinned" ref={pinnedRef}>
         <div className="wrap spaces-header">
           <div>
-            <p className="kicker kicker-light">Step inside · 4 real spaces</p>
+            <p className="kicker kicker-light">
+              Step inside · {spaces.length} real {spaces.length === 1 ? 'space' : 'spaces'}
+            </p>
             <h2 className="serif section-title">Pick your corner tonight</h2>
           </div>
           <div className="spaces-progress" aria-hidden="true">
@@ -95,7 +159,7 @@ export default function SpaceWalkthrough({ onSelectSpace }) {
 
         <div className="spaces-viewport">
           <div className="spaces-track" ref={trackRef}>
-            {SPACES.map((space) => (
+            {spaces.map((space) => (
               <article className="space-panel" key={space.slug}>
                 <div className="space-media">
                   {space.slides ? (

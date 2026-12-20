@@ -8,6 +8,7 @@ exports.canAccessMenu = canAccessMenu;
 exports.serializeAdminUser = serializeAdminUser;
 exports.ADMIN_MENU_KEYS = [
     'dashboard',
+    'floor',
     'billing',
     'today',
     'kitchen',
@@ -17,12 +18,17 @@ exports.ADMIN_MENU_KEYS = [
     'spaces',
     'tables',
     'menu',
+    'inventory',
+    'happyhour',
+    'reports',
+    'gst',
     'offers',
     'users',
     'profile',
 ];
 exports.ADMIN_MENU_LABELS = {
     dashboard: 'Dashboard',
+    floor: 'Floor',
     billing: 'Billing',
     today: 'Today',
     kitchen: 'Kitchen',
@@ -32,6 +38,10 @@ exports.ADMIN_MENU_LABELS = {
     spaces: 'Spaces',
     tables: 'Tables',
     menu: 'Menu',
+    inventory: 'Inventory',
+    happyhour: 'Happy Hour',
+    reports: 'Reports',
+    gst: 'GST Pack',
     offers: 'Offers & Ad ROI',
     users: 'User Management',
     profile: 'Profile',

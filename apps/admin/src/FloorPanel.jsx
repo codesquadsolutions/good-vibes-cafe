@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MoreVertical, RefreshCw } from 'lucide-react';
 import { adminApi } from './lib/api';
+import { useLiveRefresh } from './lib/realtime';
 
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -80,10 +81,14 @@ export default function FloorPanel({ onOpenBilling, onError }) {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 20000);
-    return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useLiveRefresh(load, {
+    types: ['order.created', 'order.updated', 'session.updated', 'bill.requested', 'waiter.call', 'waiter.updated'],
+    fastMs: 20000,
+    slowMs: 90000,
+  });
 
   useEffect(() => {
     const hasOpen = tables.some((t) => t.session);
@@ -330,7 +335,7 @@ export default function FloorPanel({ onOpenBilling, onError }) {
                 <button
                   key={t.id}
                   type="button"
-                  className={`table-tile four-top ${isOcc ? (isBill ? 'bill_requested' : 'occupied') : 'free'}${isSelected ? ' selected' : ''}`}
+                  className={`table-tile four-top ${isOcc ? (isBill ? 'bill_requested' : 'occupied') : 'free'}${isSelected ? ' selected' : ''}${t.waiterCallAt ? ' is-calling' : ''}`}
                   onClick={() => onTableClick(t)}
                   disabled={busy && !isOcc}
                   aria-pressed={isSelected}
@@ -340,6 +345,7 @@ export default function FloorPanel({ onOpenBilling, onError }) {
                   <FourSeatTable occupied={isOcc} billRequested={isBill} />
                   <div className="tile-copy">
                     <strong className="tile-label">{t.label}</strong>
+                    {t.waiterCallAt ? <span className="tile-calling">Calling staff</span> : null}
                     {t.space ? <span className="tile-space">{t.space}</span> : null}
                     {t.session ? (
                       <>

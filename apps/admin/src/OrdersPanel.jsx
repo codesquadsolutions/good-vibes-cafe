@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Ban, CircleDollarSign, Pencil, Printer, ShoppingBag } from 'lucide-react';
 import { adminApi } from './lib/api';
+import { useLiveRefresh } from './lib/realtime';
 import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
 
 function money(n) {
@@ -8,7 +9,7 @@ function money(n) {
 }
 
 function modeLabel(mode, tableNumber) {
-  if (mode === 'dine') return `Table ${tableNumber || '?'}`;
+  if (mode === 'dine') return tableNumber ? `Table ${tableNumber}` : 'Dine in';
   if (mode === 'pickup') return 'Pickup';
   if (mode === 'delivery') return 'Delivery';
   return mode;
@@ -55,9 +56,9 @@ export default function OrdersPanel({ onError, onSettleSession }) {
   const [loading, setLoading] = useState(true);
   const [selectedKey, setSelectedKey] = useState(null);
 
-  const load = async () => {
+  const load = async ({ silent } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const [ordersRes, statsRes, sessionsRes] = await Promise.all([
         adminApi.foodOrders({
           status: status === 'ALL' ? '' : status,
@@ -79,10 +80,14 @@ export default function OrdersPanel({ onError, onSettleSession }) {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 8000);
-    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, todayOnly]);
+
+  useLiveRefresh(() => load({ silent: true }), {
+    types: ['order.created', 'order.updated', 'session.updated', 'bill.requested'],
+    fastMs: 8000,
+    slowMs: 60000,
+  });
 
   const sessionById = useMemo(() => {
     const map = new Map();

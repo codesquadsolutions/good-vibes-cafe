@@ -34,6 +34,7 @@ function serializeFoodOrder(order) {
         tableNumber: order.tableNumber,
         address: order.address,
         total: order.total,
+        customerNote: order.customerNote,
         adminNotes: order.adminNotes,
         sessionId: order.sessionId,
         round: order.round,
@@ -79,9 +80,11 @@ function serializeTableSession(session) {
         status: session.status.toLowerCase(),
         customerName: session.customerName,
         customerPhone: session.customerPhone,
+        coverCount: session.coverCount ?? 0,
         billNo: session.billNo ?? null,
         discountPercent: session.discountPercent ?? 0,
         discountAmount: session.discountAmount ?? 0,
+        tipAmount: session.tipAmount ?? 0,
         taxable: session.taxable ?? 0,
         cgst: session.cgst ?? 0,
         sgst: session.sgst ?? 0,
@@ -137,6 +140,9 @@ async function ensureDineSession(tx, opts) {
             customerName: opts.customerName,
             customerPhone: opts.customerPhone,
         };
+        if (opts.coverCount != null && opts.coverCount > 0) {
+            patch.coverCount = opts.coverCount;
+        }
         if (existing.status === client_1.TableSessionStatus.BILL_REQUESTED) {
             patch.status = client_1.TableSessionStatus.OPEN;
             patch.billRequestedAt = null;
@@ -158,6 +164,7 @@ async function ensureDineSession(tx, opts) {
                     status: client_1.TableSessionStatus.OPEN,
                     customerName: opts.customerName,
                     customerPhone: opts.customerPhone,
+                    coverCount: opts.coverCount && opts.coverCount > 0 ? opts.coverCount : 0,
                 },
                 include: { orders: { include: { items: true } }, payment: true },
             });

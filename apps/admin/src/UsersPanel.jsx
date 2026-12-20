@@ -20,6 +20,10 @@ const DEFAULT_MENUS = [
   'spaces',
   'tables',
   'menu',
+  'inventory',
+  'happyhour',
+  'reports',
+  'gst',
   'offers',
   'profile',
 ];

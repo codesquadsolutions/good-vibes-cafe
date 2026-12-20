@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Banknote, Copy, IndianRupee, Plus, Search, ShoppingBag, Trash2, X } from 'lucide-react';
 import { adminApi } from './lib/api';
+import { useLiveRefresh } from './lib/realtime';
 import { printSettledBill } from './lib/printReceipt';
 
 const DEFAULT_UPI_ID = '9916087397-3@ybl';
@@ -87,6 +88,13 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useLiveRefresh(load, {
+    types: ['order.created', 'order.updated', 'session.updated', 'bill.requested', 'menu.updated'],
+    fastMs: 30000,
+    slowMs: 120000,
+    debounceMs: 400,
+  });
 
   useEffect(() => {
     if (settleSessionId) {
@@ -478,7 +486,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                       >
                         <span className="billing-product-name">{item.name}</span>
                         <span className="billing-product-meta">{item.categoryName}</span>
-                        <strong>{money(item.price)}</strong>
+                        <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
+                          {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
+                          {money(item.price)}
+                        </strong>
                         <Plus size={14} className="billing-product-add" />
                       </button>
                     ))}
@@ -514,7 +525,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                   >
                     <span className="billing-product-name">{item.name}</span>
                     <span className="billing-product-meta">{item.categoryName}</span>
-                    <strong>{money(item.price)}</strong>
+                    <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
+                          {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
+                          {money(item.price)}
+                        </strong>
                     <Plus size={14} className="billing-product-add" />
                   </button>
                 ))}

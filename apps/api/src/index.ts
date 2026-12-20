@@ -67,6 +67,10 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err && typeof err === 'object' && 'issues' in err) {
     return res.status(400).json({ error: 'Validation failed', details: err });
   }
+  if (err instanceof Error && typeof (err as { status?: unknown }).status === 'number') {
+    const status = (err as unknown as { status: number }).status;
+    if (status >= 400 && status < 500) return res.status(status).json({ error: err.message });
+  }
   const message = err instanceof Error ? err.message : 'Internal server error';
   console.error(err);
   res.status(500).json({ error: message });

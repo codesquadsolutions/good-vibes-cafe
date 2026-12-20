@@ -163,12 +163,106 @@ model MenuItem {
   gstRate          Float        @default(5) @map("gst_rate")
   priceIncludesGst Boolean      @default(true) @map("price_includes_gst")
   hsn              String?
+  /// Inventory item drawn down when this menu item is sold.
+  stockItemId      String?      @map("stock_item_id")
+  stockItem        StockItem?   @relation(fields: [stockItemId], references: [id], onDelete: SetNull)
+  /// Stock units used per one sold (e.g. 1 bun, 0.25 kg).
+  stockPerUnit     Float        @default(1) @map("stock_per_unit")
   createdAt        DateTime     @default(now()) @map("created_at")
   updatedAt        DateTime     @updatedAt @map("updated_at")
 
   @@index([categoryId, active, sortOrder])
   @@index([available])
+  @@index([stockItemId])
   @@map("menu_items")
+}
+
+model StockItem {
+  id           String          @id @default(uuid())
+  name         String          @unique
+  unit         String          @default("pcs")
+  onHand       Float           @default(0) @map("on_hand")
+  reorderLevel Float           @default(0) @map("reorder_level")
+  active       Boolean         @default(true)
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+  menuItems    MenuItem[]
+  movements    StockMovement[]
+
+  @@index([active])
+  @@map("stock_items")
+}
+
+model StockMovement {
+  id          String    @id @default(uuid())
+  stockItemId String    @map("stock_item_id")
+  stockItem   StockItem @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  delta       Float
+  /// sale | sale_reversal | restock | wastage | count | adjust
+  reason      String
+  note        String?
+  /// food_order when drawn down by an order (refId = order id).
+  refType     String?   @map("ref_type")
+  refId       String?   @map("ref_id")
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([stockItemId, createdAt])
+  @@index([refType, refId])
+  @@map("stock_movements")
+}
+
+model HappyHourRule {
+  id              String   @id @default(uuid())
+  name            String
+  /// number[] with 0 = Sunday. Empty = every day.
+  daysOfWeek      Json     @map("days_of_week")
+  /// HH:mm in IST. A window may cross midnight (e.g. 22:00 → 01:00).
+  startTime       String   @map("start_time")
+  endTime         String   @map("end_time")
+  discountPercent Float    @default(15) @map("discount_percent")
+  /// MenuCategory slugs. Null / empty = whole menu.
+  categorySlugs   Json?    @map("category_slugs")
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([active])
+  @@map("happy_hour_rules")
+}
+
+/// Guest tapped "Call staff" on the QR ordering app.
+model WaiterCall {
+  id            String    @id @default(uuid())
+  tableNumber   Int       @map("table_number")
+  sessionCode   String?   @map("session_code")
+  customerName  String?   @map("customer_name")
+  message       String?
+  /// PENDING | ATTENDED | CANCELLED
+  status        String    @default("PENDING")
+  attendedAt    DateTime? @map("attended_at")
+  attendedBy    String?   @map("attended_by")
+  cancelledAt   DateTime? @map("cancelled_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([status, createdAt])
+  @@index([tableNumber, status])
+  @@map("waiter_calls")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?  @map("user_id")
+  userName  String?  @map("user_name")
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  meta      Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([entity, entityId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
 }
 
 enum FoodOrderStatus {
