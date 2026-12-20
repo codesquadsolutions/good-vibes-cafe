@@ -14,8 +14,8 @@
 
   async function request(path, options) {
     const res = await fetch(API_BASE + path, {
-      headers: { 'Content-Type': 'application/json', ...(options && options.headers) },
       ...options,
+      headers: { 'Content-Type': 'application/json', ...(options && options.headers) },
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -33,6 +33,22 @@
     soldOut: () => request('/api/sold-out'),
     createOrder: (payload) =>
       request('/api/orders', { method: 'POST', body: JSON.stringify(payload) }),
+    /** Razorpay order for a prepay cart; the API prices it, the browser never sends an amount. */
+    createPayment: (payload, phoneToken) =>
+      request('/api/create-order', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: { Authorization: 'Bearer ' + phoneToken },
+      }),
+    verifyPayment: (resp) =>
+      request('/api/verify-payment', {
+        method: 'POST',
+        body: JSON.stringify({
+          razorpay_order_id: resp.razorpay_order_id,
+          razorpay_payment_id: resp.razorpay_payment_id,
+          razorpay_signature: resp.razorpay_signature,
+        }),
+      }),
     getOrder: (idOrNumber) => request('/api/orders/' + encodeURIComponent(idOrNumber)),
     cancelOrder: (idOrNumber) =>
       request('/api/orders/' + encodeURIComponent(idOrNumber) + '/cancel', { method: 'POST' }),

@@ -1,25 +1,19 @@
 import { Router } from 'express';
-import { BookingType, FoodOrderStatus, Prisma, TableSessionStatus } from '@prisma/client';
+import { BookingType, FoodOrderStatus, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { TIME_SLOTS } from '../lib/bootstrap';
 import {
-  ensureDineSession,
-  nextFoodOrderNumber,
   parseFoodOrderMode,
   serializeFoodOrder,
   serializeTableSession,
   sessionInclude,
 } from '../lib/foodOrders';
 import { publishCafeEvent } from '../lib/events';
-import {
-  loadLiveHappyHours,
-  priceLineForHappyHour,
-  serializeHappyHourRule,
-} from '../lib/pricing';
-import { deductStockForOrder, reverseStockForOrders } from '../lib/stock';
-import { lookupMenuRows, outOfStockRows, stockUsesFor } from '../lib/orderLines';
+import { serializeHappyHourRule } from '../lib/pricing';
+import { reverseStockForOrders } from '../lib/stock';
 import { nowIstParts } from '../lib/time';
+import { createFoodOrderSchema, isPrepayOrder, placeQrOrder, priceQrOrder } from '../lib/qrOrders';
 import { serializeWaiterCall } from '../lib/waiterCalls';
 
 const router = Router();
@@ -224,33 +218,6 @@ router.post('/waiter-calls/:id/cancel', async (req, res, next) => {
   }
 });
 
-const createFoodOrderItemSchema = z.object({
-  name: z.string().trim().min(1).max(140),
-  description: z.string().trim().max(400).optional().nullable(),
-  quantity: z.coerce.number().int().min(1).max(50),
-  unitPrice: z.coerce.number().int().min(0).max(99999),
-  kind: z.enum(['item', 'pizza']).optional().default('item'),
-  catalogKey: z.string().trim().max(80).optional().nullable(),
-  /** Menu category slug from the QR app, used for happy-hour matching when the item isn't linked by catalogKey. */
-  category: z.string().trim().max(80).optional().nullable(),
-  meta: z.record(z.any()).optional().nullable(),
-});
-
-const createFoodOrderSchema = z.object({
-  mode: z.enum(['dine', 'pickup', 'delivery', 'DINE', 'PICKUP', 'DELIVERY']),
-  customerName: z.string().trim().min(2).max(80),
-  customerPhone: z
-    .string()
-    .trim()
-    .transform((v) => v.replace(/\D/g, ''))
-    .transform((v) => (v.length === 12 && v.startsWith('91') ? v.slice(2) : v))
-    .refine((v) => v.length === 10, 'Enter a valid 10-digit phone number'),
-  tableNumber: z.coerce.number().int().min(1).max(99).optional().nullable(),
-  address: z.string().trim().max(300).optional().nullable(),
-  customerNote: z.string().trim().max(400).optional().nullable(),
-  items: z.array(createFoodOrderItemSchema).min(1).max(40),
-});
-
 router.post('/orders', async (req, res, next) => {
   try {
     const data = createFoodOrderSchema.parse(req.body);
@@ -261,138 +228,14 @@ router.post('/orders', async (req, res, next) => {
     if (mode === 'DELIVERY' && !String(data.address || '').trim()) {
       return res.status(400).json({ error: 'Address is required for delivery' });
     }
-
-    const catalogKeys = data.items
-      .map((item) => item.catalogKey)
-      .filter((key): key is string => Boolean(key));
-
-    const [{ byKey: menuByKey }, holds, liveRules] = await Promise.all([
-      lookupMenuRows({ catalogKeys }),
-      catalogKeys.length
-        ? prisma.catalogHold.findMany({
-            where: { key: { in: catalogKeys }, held: true },
-            select: { key: true, name: true },
-          })
-        : Promise.resolve([] as Array<{ key: string; name: string }>),
-      loadLiveHappyHours(),
-    ]);
-
-    const matched = catalogKeys.map((key) => menuByKey.get(key));
-    const blocked = [
-      ...holds,
-      ...matched
-        .filter((row) => row && !row.available)
-        .map((row) => ({ key: row!.catalogKey!, name: row!.name })),
-      ...outOfStockRows(matched).map((row) => ({ key: row.catalogKey!, name: row.name })),
-    ];
-    if (blocked.length) {
-      const keys = [...new Set(blocked.map((b) => b.key))];
-      const names = [...new Set(blocked.map((b) => b.name))];
-      return res.status(409).json({
-        error: `Sold out: ${names.join(', ')}`,
-        soldOut: keys,
-      });
+    if (isPrepayOrder(mode, data.tableNumber)) {
+      return res.status(402).json({ error: 'Pay online to place this order', paymentRequired: true });
     }
 
-    const lines = data.items.map((item) => {
-      const menu = item.catalogKey ? menuByKey.get(item.catalogKey) : undefined;
-      const priced = priceLineForHappyHour(
-        {
-          name: item.name,
-          description: item.description ?? null,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          lineTotal: item.quantity * item.unitPrice,
-          meta: item.meta ?? null,
-        },
-        liveRules,
-        menu?.category?.slug || item.category || null,
-      );
-      return { item, menu, priced };
-    });
+    const priced = await priceQrOrder(data);
+    if (!priced.ok) return res.status(priced.status).json(priced.body);
 
-    const total = lines.reduce((sum, l) => sum + l.priced.lineTotal, 0);
-
-    const result = await prisma.$transaction(async (tx) => {
-      let sessionId: string | null = null;
-      let round: number | null = null;
-      let session = null as Awaited<ReturnType<typeof ensureDineSession>> | null;
-
-      if (mode === 'DINE' && data.tableNumber) {
-        session = await ensureDineSession(tx, {
-          tableNumber: data.tableNumber,
-          customerName: data.customerName,
-          customerPhone: data.customerPhone,
-        });
-        sessionId = session.id;
-        const maxRound = session.orders.reduce((max, o) => Math.max(max, o.round || 0), 0);
-        round = maxRound + 1;
-      }
-
-      const number = await nextFoodOrderNumber(tx);
-      const order = await tx.foodOrder.create({
-        data: {
-          number,
-          mode,
-          status: FoodOrderStatus.SENT,
-          customerName: data.customerName,
-          customerPhone: data.customerPhone,
-          tableNumber: mode === 'DINE' ? data.tableNumber ?? null : null,
-          address: mode === 'DELIVERY' ? String(data.address || '').trim() : null,
-          customerNote: String(data.customerNote || '').trim() || null,
-          total,
-          sessionId,
-          round,
-          items: {
-            create: lines.map(({ item, menu, priced }) => ({
-              name: priced.name,
-              description: priced.description,
-              quantity: priced.quantity,
-              unitPrice: priced.unitPrice,
-              lineTotal: priced.lineTotal,
-              kind: item.kind,
-              catalogKey: item.catalogKey ?? null,
-              meta: (priced.meta as Prisma.InputJsonValue) ?? undefined,
-              gstRate: menu?.gstRate ?? 5,
-              priceIncludesGst: menu?.priceIncludesGst ?? true,
-            })),
-          },
-        },
-        include: {
-          items: true,
-          session: { select: { id: true, code: true, status: true } },
-        },
-      });
-
-      const lowStock = await deductStockForOrder(
-        tx,
-        order.id,
-        stockUsesFor(lines.map((l) => ({ quantity: l.item.quantity, menu: l.menu }))),
-      );
-
-      if (sessionId) {
-        session = await tx.tableSession.findUniqueOrThrow({
-          where: { id: sessionId },
-          include: sessionInclude,
-        });
-      }
-
-      return { order, session, lowStock };
-    });
-
-    const orderPayload = serializeFoodOrder(result.order);
-    publishCafeEvent('order.created', { order: orderPayload, source: 'qr' });
-    if (result.session) {
-      publishCafeEvent('session.updated', { sessionId: result.session.id });
-    }
-    for (const item of result.lowStock) {
-      publishCafeEvent('stock.low', { id: item.id, name: item.name, onHand: item.onHand, unit: item.unit });
-    }
-
-    res.status(201).json({
-      order: orderPayload,
-      session: result.session ? serializeTableSession(result.session) : null,
-    });
+    res.status(201).json(await placeQrOrder(data, mode, priced.lines));
   } catch (err) {
     next(err);
   }

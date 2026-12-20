@@ -26,6 +26,7 @@
     sessionCode: null,
     waiterCall: null,
     visitTime: null,
+    pendingPayment: null,
   };
 
   function storageKeyFor(table) {
@@ -167,7 +168,7 @@
     }
   })();
 
-  // Asked once per browser visit when the app is opened without a table QR
+  // Without a table QR, dine in / pick up is asked once per browser visit, at the cart
   const MODE_PICKED_KEY = 'gvc.modePicked';
   function modePicked() {
     try { return sessionStorage.getItem(MODE_PICKED_KEY) === '1'; } catch (e) { return false; }
@@ -175,8 +176,9 @@
   function markModePicked() {
     try { sessionStorage.setItem(MODE_PICKED_KEY, '1'); } catch (e) { /* ignore */ }
   }
-  function needsModeChoice() {
-    return !(S.tableLocked && S.table) && !modePicked();
+  if (S.mode === 'delivery') { S.mode = null; save(); }
+  function modeChosen() {
+    return !!(S.tableLocked && S.table) || (modePicked() && (S.mode === 'dine' || S.mode === 'pickup'));
   }
   /* ---------------- visit time: 'asap' or 'HH:MM' today ---------------- */
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -239,43 +241,181 @@
     });
   }
 
-  /* ---------------- UPI prepay ---------------- */
-  const needsPrepay = () => !!C.upiId && needsVisitTime();
-  function upiLink(amount, note) {
-    const q = new URLSearchParams({ pa: C.upiId, pn: C.upiName || C.name, am: Number(amount).toFixed(2), cu: 'INR', tn: note });
-    return 'upi://pay?' + q.toString().replace(/\+/g, '%20').replace(/%40/g, '@');
-  }
-  function upiQrSvg(link) {
-    if (typeof window.qrcode !== 'function') return '';
-    const qr = window.qrcode(0, 'M');
-    qr.addData(link);
-    qr.make();
-    return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  /* ---------------- online prepay (Razorpay Checkout) ---------------- */
+  // Pickup and pre-booked dine-in; the API refuses these without a verified payment
+  const needsPrepay = () => needsVisitTime();
+  const CHECKOUT_JS = 'https://checkout.razorpay.com/v1/checkout.js';
+  let checkoutReady = null;
+
+  function loadCheckout() {
+    if (window.Razorpay) return Promise.resolve();
+    if (!checkoutReady) {
+      checkoutReady = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = CHECKOUT_JS;
+        s.onload = resolve;
+        s.onerror = () => { checkoutReady = null; reject(new Error('Could not load the payment page. Check your connection.')); };
+        document.head.appendChild(s);
+      });
+    }
+    return checkoutReady;
   }
 
-  function openPaySheet(amount, onPaid) {
-    const link = upiLink(amount, `${C.name} order - ${S.name.trim()}`.slice(0, 50));
-    openSheet(`<h3>Pay to confirm</h3>
-      <p>Prepay with UPI. Your order goes to the kitchen as soon as you confirm the payment.</p>
-      <div class="pay-amt">${money(amount)}</div>
-      <a class="cta live pay-app" href="${esc(link)}">Pay with UPI app</a>
-      <div class="pay-qr">${upiQrSvg(link)}</div>
-      <p class="pay-or">Or scan the code / pay to this UPI ID</p>
-      <div class="pay-vpa"><span>${esc(C.upiId)}</span><button type="button" id="pay-copy">Copy</button></div>
-      <div class="field" style="margin-top:16px"><label for="pay-utr">UPI reference no. (UTR) <span class="opt">(optional)</span></label><input class="input" id="pay-utr" inputmode="numeric" maxlength="12" placeholder="12-digit number from your UPI app"></div>
-      <button type="button" class="cta go" id="pay-done">${I.check}<span>I've paid · Place order</span></button>`, (ov) => {
-      const utr = $('#pay-utr', ov);
-      utr.addEventListener('input', () => { utr.classList.remove('err'); utr.value = utr.value.replace(/\D/g, ''); });
-      ov.addEventListener('click', async (e) => {
-        if (e.target.closest('#pay-copy')) {
-          try { await navigator.clipboard.writeText(C.upiId); toast('UPI ID copied'); } catch (err) { toast(C.upiId); }
+  /** Resolves with Razorpay's success response, or null when the guest closes the modal without paying. */
+  function openCheckout(rzp, prefill) {
+    return new Promise((resolve, reject) => {
+      let failure = null;
+      const checkout = new window.Razorpay({
+        key: rzp.key_id,
+        order_id: rzp.order_id,
+        amount: rzp.amount,
+        currency: rzp.currency,
+        name: C.name,
+        description: 'Food order',
+        image: new URL('img/logo.jpg', location.href).href,
+        prefill,
+        theme: { color: '#ff5a14' },
+        handler: resolve,
+        // Failed attempts keep the modal open for a retry, so report the failure only once it's closed
+        modal: { ondismiss: () => (failure ? reject(failure) : resolve(null)) },
+      });
+      checkout.on('payment.failed', (r) => {
+        failure = new Error((r && r.error && r.error.description) || 'Payment failed. You were not charged.');
+      });
+      checkout.open();
+    });
+  }
+
+  /** The guest has paid; keep the receipt until the API confirms so a dropped connection can be retried. */
+  async function verifyPaid(resp) {
+    S.pendingPayment = resp;
+    save();
+    const data = await API.verifyPayment(resp);
+    S.pendingPayment = null;
+    save();
+    return data;
+  }
+
+  function acceptPlacedOrder(data, items) {
+    const order = mapServerOrder(data.order, { notify: false, readyNotified: false, items: items || [] });
+    if (data.session) rememberSession(data.session);
+    S.counter = Math.max(S.counter, order.no);
+    return upsertLocalOrder(order);
+  }
+
+  let resuming = false;
+  async function resumePendingPayment() {
+    if (!S.pendingPayment || resuming || !API) return;
+    resuming = true;
+    try {
+      const data = await verifyPaid(S.pendingPayment);
+      const order = acceptPlacedOrder(data, S.cart);
+      S.cart = [];
+      S.customerNote = '';
+      save();
+      toast(`Payment confirmed \u00B7 order No. ${order.no} sent <u>View</u>`, { href: '/order/' + order.no, ms: 7000 });
+      if (location.hash.startsWith('#/cart')) go('/order/' + order.no, true);
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 404)) {
+        const id = S.pendingPayment && S.pendingPayment.razorpay_payment_id;
+        S.pendingPayment = null;
+        save();
+        if (location.hash.startsWith('#/cart')) route();
+        toast(`We couldn't confirm your payment. Show this ID to staff: ${esc(id || '')}`, { ms: 12000 });
+      }
+    } finally {
+      resuming = false;
+    }
+  }
+
+  /* ---------------- phone OTP (before online prepay) ---------------- */
+  const OTP = window.GVC_OTP;
+  const RESEND_AFTER_S = 30;
+
+  /** Runs onVerified once this browser is signed in with that number, texting an OTP first if needed. */
+  async function verifyPhone(phone10, btn, onVerified) {
+    if (!OTP) return toast('Phone verification is not available right now');
+    if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+    let confirmation = null;
+    try {
+      if (!(await OTP.verifiedToken(phone10))) confirmation = await OTP.send(phone10);
+    } catch (err) {
+      toast(OTP.message(err));
+      return;
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+    }
+    if (confirmation) openOtpSheet(phone10, confirmation, onVerified);
+    else onVerified();
+  }
+
+  function openOtpSheet(phone10, confirmation, onVerified) {
+    let resendAt = Date.now() + RESEND_AFTER_S * 1000;
+    let timer = null;
+    openSheet(`<h3>Verify your number</h3>
+      <p>Enter the 6-digit code we sent to <b>+91 ${esc(phone10)}</b>. You only need to do this once on this phone.</p>
+      <input class="input otp-input" id="otp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="6-digit code">
+      <button type="button" class="cta live" id="otp-go" style="justify-content:center;margin-top:16px">Verify &amp; continue to pay</button>
+      <div class="otp-links"><button type="button" class="link-btn" id="otp-resend" disabled></button><button type="button" class="link-btn" id="otp-change">Change number</button></div>`, (ov) => {
+      const input = $('#otp-code', ov);
+      const go = $('#otp-go', ov);
+      const resend = $('#otp-resend', ov);
+      const paintResend = () => {
+        if (!resend.isConnected) return clearInterval(timer);
+        const left = Math.ceil((resendAt - Date.now()) / 1000);
+        resend.disabled = left > 0;
+        resend.textContent = left > 0 ? `Resend code in ${left}s` : 'Resend code';
+      };
+      timer = setInterval(paintResend, 1000);
+      paintResend();
+      setTimeout(() => input.focus(), 50);
+
+      async function submit() {
+        if (go.disabled) return;
+        const code = input.value.trim();
+        if (code.length !== 6) { input.classList.add('err'); toast('Enter the 6-digit code'); return; }
+        go.disabled = true;
+        go.classList.add('busy');
+        try {
+          await OTP.confirm(confirmation, code);
+        } catch (err) {
+          go.disabled = false;
+          go.classList.remove('busy');
+          input.classList.add('err');
+          toast(OTP.message(err));
           return;
         }
-        if (!e.target.closest('#pay-done')) return;
-        const ref = utr.value.trim();
-        if (ref && ref.length !== 12) { utr.classList.add('err'); toast('UTR is 12 digits, or leave it empty'); return; }
+        clearInterval(timer);
         closeOverlay();
-        onPaid({ amount, utr: ref || null });
+        toast('Number verified');
+        onVerified();
+      }
+
+      input.addEventListener('input', () => {
+        input.classList.remove('err');
+        input.value = input.value.replace(/\D/g, '').slice(0, 6);
+        if (input.value.length === 6) submit();
+      });
+      ov.addEventListener('click', async (e) => {
+        if (e.target.closest('#otp-go')) return submit();
+        if (e.target.closest('#otp-change')) {
+          clearInterval(timer);
+          closeOverlay();
+          const f = $('#f-phone');
+          if (f) { f.scrollIntoView({ block: 'center', behavior: 'smooth' }); f.focus({ preventScroll: true }); }
+          return;
+        }
+        if (e.target.closest('#otp-resend') && !resend.disabled) {
+          resend.disabled = true;
+          try {
+            confirmation = await OTP.send(phone10);
+            resendAt = Date.now() + RESEND_AFTER_S * 1000;
+            toast('New code sent');
+          } catch (err) {
+            toast(OTP.message(err));
+          }
+          paintResend();
+        }
       });
     });
   }
@@ -284,6 +424,7 @@
     if (S.tableLocked && S.table) {
       return `<span class="table-chip locked" title="Table set by your table QR"><i></i>Table ${S.table}</span>`;
     }
+    if (!modeChosen()) return '';
     const label = MODE_LABEL[S.mode] || MODE_LABEL.pickup;
     const when = needsVisitTime() && visitTimeOk() ? ` · ${S.visitTime === 'asap' ? 'ASAP' : fmtHhmm(S.visitTime)}` : '';
     return `<button type="button" class="table-chip muted" data-act="start" title="Change how and when"><i></i>${label}${when} · change</button>`;
@@ -719,7 +860,7 @@
   function isActiveOrder(o) {
     return !!ACTIVE_STATUSES[statusOf(o)];
   }
-  /** Pickup / delivery tickets still in flight (not dine-in rounds). */
+  /** Pick up tickets still in flight (not dine-in rounds). */
   function ongoingTickets() {
     return S.orders
       .filter((o) => !isTabOrder(o) && isActiveOrder(o))
@@ -927,15 +1068,12 @@
   }
 
   /* =================================================================
-     START — dine in or pick up, then a time (only when opened without a table QR)
+     MODE — dine in or pick up, then a time (only without a table QR)
   ================================================================= */
-  function pageStart() {
-    const el = mount(
-      `${topbar(brand, '', '')}
-       <div class="page-pad start-pad">
-         <h1 class="title">How are you <em>eating today?</em></h1>
-         <p class="note" style="margin:8px 0 22px">Pick one to start your order. You can change it later.</p>
-         <div class="mode-pick">
+  function openModeSheet(onDone) {
+    openSheet(`<h3>How are you eating today?</h3>
+         <p>Pick one to place your order. You can change it later.</p>
+         <div class="mode-pick" style="margin-top:16px">
            <button type="button" class="mode-card" data-pick="dine">
              <span class="ico" aria-hidden="true">\uD83C\uDF7D\uFE0F</span>
              <span class="txt"><b>Dine in</b><span>Eat at the cafe, food ready when you arrive</span></span>
@@ -946,17 +1084,14 @@
              <span class="txt"><b>Pick up yourself</b><span>Collect it at the counter</span></span>
              <span class="go" aria-hidden="true">${I.arrow}</span>
            </button>
-         </div>
-       </div>`,
-      '', { nav: 'menu' }
-    );
-
-    el.addEventListener('click', (e) => {
-      const pick = e.target.closest('[data-pick]');
-      if (!pick) return;
-      openTimeSheet(pick.dataset.pick, () => {
-        markModePicked();
-        go('/menu', true);
+         </div>`, (ov) => {
+      ov.addEventListener('click', (e) => {
+        const pick = e.target.closest('[data-pick]');
+        if (!pick) return;
+        openTimeSheet(pick.dataset.pick, () => {
+          markModePicked();
+          if (onDone) onDone();
+        });
       });
     });
   }
@@ -1461,7 +1596,6 @@
   function pageCart() {
     dropForeignSession();
     if (S.tableLocked && S.table) S.mode = 'dine';
-    else if (!S.mode) S.mode = 'pickup';
     const el = mount(
       `${topbar(backBtn, '', callBtn())}
        <div id="cartbody"></div>`,
@@ -1475,14 +1609,15 @@
         return `<div class="seg locked-mode"><button type="button" class="on" disabled>Dine in · Table ${S.table}</button></div>
           <p class="note" style="margin-top:8px">Table is set from the QR on your table. Ask staff if you need a different seat.</p>`;
       }
-      const timeRow = needsVisitTime()
+      const chosen = modeChosen();
+      const timeRow = chosen && needsVisitTime()
         ? `<button type="button" class="time-row${visitTimeOk() ? '' : ' empty'}" data-time-change>
             <span class="ico" aria-hidden="true">\uD83D\uDD52</span>
             <span class="t"><small>${S.mode === 'dine' ? 'Arriving' : 'Pick up time'}</small><b>${visitTimeOk() ? visitTimeLabel() : 'Choose a time'}</b></span>
             <span class="chg">${visitTimeOk() ? 'Change' : 'Choose'}</span>
           </button>`
         : '';
-      return `<div class="seg" id="mode">${[['dine', 'Dine in'], ['pickup', 'Pick up'], ['delivery', 'Delivery']].map(([k, v]) => `<button data-m="${k}" class="${S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>${timeRow}`;
+      return `<div class="seg" id="mode">${[['dine', 'Dine in'], ['pickup', 'Pick up']].map(([k, v]) => `<button data-m="${k}" class="${chosen && S.mode === k ? 'on' : ''}">${v}</button>`).join('')}</div>${timeRow}`;
     }
 
     const noteOpen = new Set();
@@ -1515,7 +1650,7 @@
             <div class="label">Rounds on this bill</div>
             ${roundLines}
             <div class="totals" style="margin-top:14px"><div class="tt"><span>Tab total</span><span>${money(tabTotal)}</span></div></div>
-            ${tickets.length ? `<div class="label">Pickup &amp; delivery</div>${ticketList}` : ''}
+            ${tickets.length ? `<div class="label">Pick up orders</div>${ticketList}` : ''}
           </div>`;
           if (!dock) { dock = document.createElement('div'); dock.className = 'dock with-nav sticky-cta'; pageEl().appendChild(dock); }
           else dock.className = 'dock with-nav sticky-cta';
@@ -1560,9 +1695,8 @@
         <div class="field"><label for="f-name">Name</label><input class="input" id="f-name" placeholder="Your name" autocomplete="name" value="${esc(S.name)}"></div>
         <div class="field"><label for="f-phone">Phone</label><input class="input" id="f-phone" type="tel" inputmode="tel" placeholder="10-digit mobile number" autocomplete="tel" value="${esc(S.phone)}"></div>
         ${S.mode === 'dine' && S.table ? `<div class="field"><label>Table</label><div class="input locked-input">Table ${S.table}</div></div>` : ''}
-        ${S.mode === 'delivery' ? `<div class="field"><label for="f-addr">Delivery address</label><input class="input" id="f-addr" placeholder="House no., street, landmark" autocomplete="street-address" value="${esc(S.address)}"></div>` : ''}
         <div class="field"><label for="f-note">Note / special instructions <span class="opt">(optional)</span></label><textarea class="input area" id="f-note" rows="2" maxlength="400" placeholder="e.g. less spicy, no onion, extra napkins">${esc(S.customerNote || '')}</textarea></div>
-        <p class="note">${S.mode === 'dine' && S.table ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'dine' ? 'Come in at your time and we\'ll seat you and serve it fresh.' : S.mode === 'pickup' ? 'Collect it at the counter at your pick up time.' : 'Pay on delivery. We\'ll call if we can\'t find you.'} ${needsPrepay() ? 'Prepay with UPI to confirm your order.' : `Pay at the counter${S.mode === 'dine' && S.table ? ' when you close the tab' : S.mode === 'delivery' ? ' or on delivery' : ''}.`}</p>
+        ${modeChosen() ? `<p class="note">${S.mode === 'dine' && S.table ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'dine' ? 'Come in at your time and we\'ll seat you and serve it fresh.' : 'Collect it at the counter at your pick up time.'} ${needsPrepay() ? 'Pay online (UPI, card or netbanking) to confirm your order.' : `Pay at the counter${S.mode === 'dine' && S.table ? ' when you close the tab' : ''}.`}</p>` : ''}
         <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartFullTotal())}</span></div>${cartFullTotal() > cartTotal() ? `<div class="hh-save"><span>Happy hour savings</span><span>\u2212${money(cartFullTotal() - cartTotal())}</span></div>` : ''}<div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
       </div>`;
       if (!dock) {
@@ -1572,10 +1706,15 @@
       } else {
         dock.className = 'dock with-nav sticky-cta';
       }
-      dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
+      dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : modeChosen() && needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
       startUpsellMarquee();
+      if (modeChosen() && needsPrepay()) {
+        if (OTP) OTP.load().catch(() => {});
+        loadCheckout().catch(() => {});
+      }
     }
     draw();
+    if (S.cart.length && !modeChosen()) openModeSheet(() => keep(draw));
 
     el.parentNode.addEventListener('click', e => {
       const act = e.target.closest('[data-act]');
@@ -1612,7 +1751,7 @@
       const m = e.target.closest('[data-m]');
       if (m && !(S.tableLocked && S.table)) {
         const next = m.dataset.m;
-        if (next !== 'delivery' && !visitTimeOk()) return openTimeSheet(next, () => keep(draw));
+        if (!modeChosen() || !visitTimeOk()) return openTimeSheet(next, () => { markModePicked(); keep(draw); });
         S.mode = next;
         save();
         keep(draw);
@@ -1642,14 +1781,14 @@
       e.target.classList.remove('err');
       if (id === 'f-name') S.name = e.target.value;
       if (id === 'f-phone') S.phone = e.target.value;
-      if (id === 'f-addr') S.address = e.target.value;
       if (id === 'f-note') S.customerNote = e.target.value;
       save();
     });
     function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
 
-    async function place(paid) {
+    async function place() {
       if (S.tableLocked && S.table) S.mode = 'dine';
+      if (!modeChosen()) return openModeSheet(() => { keep(draw); place(); });
       const bad = [];
       const name = S.name.trim();
       let digits = S.phone.replace(/\D/g, '');
@@ -1661,7 +1800,6 @@
         openTimeSheet(S.mode, () => keep(draw));
         return;
       }
-      if (S.mode === 'delivery' && !S.address.trim()) bad.push('f-addr');
       if (bad.length) {
         bad.forEach(id => { const f = $('#' + id, el); if (f) { f.classList.remove('err'); void f.offsetWidth; f.classList.add('err'); } });
         const first = $('#' + bad[0], el); if (first) { first.scrollIntoView({ block: 'center', behavior: 'smooth' }); first.focus({ preventScroll: true }); }
@@ -1678,10 +1816,18 @@
         return;
       }
 
-      if (needsPrepay() && !paid) return openPaySheet(cartTotal(), (p) => place(p));
-      const payNote = paid ? `PREPAID via UPI ${money(paid.amount)}${paid.utr ? ' · UTR ' + paid.utr : ' · UTR not given'}` : '';
-
+      if (S.pendingPayment) {
+        toast('Confirming your last payment, one moment\u2026');
+        return resumePendingPayment();
+      }
       const btn = $('#place', el);
+      const prepay = needsPrepay();
+      let phoneToken = null;
+      if (prepay) {
+        phoneToken = OTP ? await OTP.verifiedToken(digits).catch(() => null) : null;
+        if (!phoneToken) return verifyPhone(digits, btn, () => place());
+      }
+
       if (btn) { btn.disabled = true; btn.classList.add('busy'); }
 
       const payload = {
@@ -1689,8 +1835,8 @@
         customerName: name,
         customerPhone: digits,
         tableNumber: S.mode === 'dine' ? S.table : null,
-        address: S.mode === 'delivery' ? S.address.trim() : null,
-        customerNote: [visitTimeNote(), payNote, (S.customerNote || '').trim()].filter(Boolean).join('\n').slice(0, 400) || null,
+        address: null,
+        customerNote: [visitTimeNote(), (S.customerNote || '').trim()].filter(Boolean).join('\n').slice(0, 400) || null,
         items: S.cart.map((l) => ({
           name: l.name,
           description: [l.desc, (l.note || '').trim() ? `Note: ${l.note.trim()}` : null].filter(Boolean).join(' · ').slice(0, 400) || null,
@@ -1713,15 +1859,20 @@
 
       try {
         if (!API) throw new Error('Ordering API is not loaded');
-        const data = await API.createOrder(payload);
-        const order = mapServerOrder(data.order, {
-          notify: false,
-          readyNotified: false,
-          items: S.cart.map((l) => Object.assign({}, l)),
-        });
-        if (data.session) rememberSession(data.session);
-        S.counter = Math.max(S.counter, order.no);
-        upsertLocalOrder(order);
+        let data;
+        if (prepay) {
+          const [rzp] = await Promise.all([API.createPayment(payload, phoneToken), loadCheckout()]);
+          const resp = await openCheckout(rzp, { name, contact: '+91' + digits });
+          if (!resp) {
+            toast('Payment cancelled. Your order was not placed.');
+            if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+            return;
+          }
+          data = await verifyPaid(resp);
+        } else {
+          data = await API.createOrder(payload);
+        }
+        const order = acceptPlacedOrder(data, S.cart.map((l) => Object.assign({}, l)));
         S.cart = [];
         S.customerNote = '';
         save();
@@ -1732,6 +1883,17 @@
           go('/order/' + order.no, true);
         }
       } catch (err) {
+        if (S.pendingPayment) {
+          // Paid but not confirmed yet (e.g. connection dropped); the background retry places the order
+          toast('Payment received. Confirming your order\u2026', { ms: 5000 });
+          return;
+        }
+        if (err && err.body && err.body.otpRequired && OTP) {
+          if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+          await OTP.signOut();
+          toast('Please verify your number again');
+          return verifyPhone(digits, btn, () => place());
+        }
         if (err && err.status === 409 && err.body && err.body.soldOut) {
           err.body.soldOut.forEach((k) => soldOut.add(k));
           toast(err.message || 'Something in your cart is sold out');
@@ -1769,7 +1931,6 @@
         <div id="t-banner"></div>
         <div class="steps" id="t-steps">${steps.map(s => `<div class="s" data-s="${s}"><div class="bar"></div>${STATUS_LABEL[s]}</div>`).join('')}</div>
         <button class="notify" id="t-notify"></button>
-        <div class="cancelbox" id="t-cancel"></div>
         <div class="receipt">${receipt}${noteBlock}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
         <div class="meta"><span>${esc(o.name)}</span><span>+91 ${esc(o.phone)}</span><span>${MODE_LABEL[o.mode] || o.mode}</span></div>
       </div>`,
@@ -1801,16 +1962,11 @@
           n.classList.toggle('now', st !== 'cancelled' && i === idx && st !== 'ready');
         });
         $('#t-banner', el).innerHTML = st === 'ready' ? `<div class="ready-banner show">\uD83C\uDF89<div>Your order is ready!<span>${live.mode === 'pickup' ? 'Show No. ' + live.no + ' at the counter.' : live.mode === 'dine' ? 'Enjoy your meal.' : 'Keep your phone nearby.'}</span></div></div>`
-          : st === 'cancelled' ? '<div class="cancelled-banner">This order was cancelled. You were not charged.</div>' : '';
+          : st === 'cancelled' ? '<div class="cancelled-banner">This order was cancelled. If you paid online, please speak to the cafe about your refund.</div>' : '';
         const nb = $('#t-notify', el);
         nb.style.display = (st === 'ready' || st === 'cancelled') ? 'none' : '';
         nb.className = 'notify' + (live.notify ? ' on' : '');
         nb.innerHTML = live.notify ? `${I.check}<span>We'll tell you when it's ready</span>` : `${I.bell}<span>Tell me when it's ready</span>`;
-        const cb = $('#t-cancel', el);
-        cb.style.display = (st === 'ready' || st === 'cancelled') ? 'none' : '';
-        cb.innerHTML = st === 'sent'
-          ? '<span>Free to cancel until the kitchen starts on it.</span><button class="pill-btn" data-act="cancel">Cancel order</button>'
-          : '<span>The kitchen has started on your order, so it can\'t be cancelled now.</span>';
       }
       $('#t-when', el).textContent = `Sent ${clock(live.createdAt)} \u00B7 ${ago(live.createdAt)}`;
     }
@@ -1819,37 +1975,7 @@
 
     el.parentNode.addEventListener('click', e => {
       const act = e.target.closest('[data-act]');
-      if (act) {
-        if (act.dataset.act === 'cancel') {
-          return openSheet(`<h3>Cancel order No. ${live.no}?</h3><p>It's free to cancel right now. The kitchen hasn't started on it yet.</p>
-            <div style="display:grid;gap:10px;margin-top:20px"><button class="cta live" data-yes>Yes, cancel it</button><button class="cta" style="justify-content:center;color:var(--text)" data-no>Keep my order</button></div>`, ov => {
-            ov.addEventListener('click', async ev => {
-              if (ev.target.closest('[data-no]')) closeOverlay();
-              if (ev.target.closest('[data-yes]')) {
-                try {
-                  if (live.server && API) {
-                    const data = await API.cancelOrder(live.id || live.no);
-                    live = upsertLocalOrder(mapServerOrder(data.order, live));
-                  } else if (statusOf(live) === 'sent') {
-                    live.cancelledAt = Date.now();
-                    live.status = 'cancelled';
-                    upsertLocalOrder(live);
-                  } else {
-                    toast('Too late, the kitchen has started');
-                    closeOverlay();
-                    return;
-                  }
-                  toast('Order cancelled');
-                } catch (err) {
-                  toast(err && err.message ? err.message : 'Could not cancel');
-                }
-                closeOverlay(); lastStatus = null; update();
-              }
-            });
-          });
-        }
-        return handleAct(act.dataset.act);
-      }
+      if (act) return handleAct(act.dataset.act);
       if (e.target.closest('#t-notify')) {
         live.notify = true; upsertLocalOrder(live); lastStatus = null; update();
         if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
@@ -2026,8 +2152,8 @@
          <h1 class="title" style="margin:6px 0 4px">Your <em>account</em></h1>
          <p class="note" style="margin:0 0 6px">${S.name ? 'Hi ' + esc(S.name.split(' ')[0]) + '! ' : ''}Live pickup and your open tab also show under <b>Order</b>.</p>
          ${tabCard ? `<div class="label">Table tab</div>${tabCard}` : ''}
-         <div class="label">${tabCard ? 'Pickup & delivery' : 'Recent orders'}</div>
-         ${orders || (!tabCard ? '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>' : '<p class="note">No pickup/delivery tickets on this phone.</p>')}
+         <div class="label">${tabCard ? 'Pick up orders' : 'Recent orders'}</div>
+         ${orders || (!tabCard ? '<div class="empty" style="padding:24px 10px"><div class="big">\uD83E\uDDFE</div>No orders yet.</div>' : '<p class="note">No pick up orders on this phone.</p>')}
          <button class="link-btn" data-act="clear">Clear my saved details and orders</button>
        </div>`, '', { nav: 'tab' }
     );
@@ -2050,9 +2176,10 @@
           ov.addEventListener('click', ev => {
             if (ev.target.closest('[data-no]')) closeOverlay();
             if (ev.target.closest('[data-yes]')) {
-              const keep = { table: S.table, tableLocked: S.tableLocked, mode: S.tableLocked ? 'dine' : null };
+              const keep = { table: S.table, tableLocked: S.tableLocked, mode: S.tableLocked ? 'dine' : null, pendingPayment: S.pendingPayment };
               S = Object.assign({}, defaults, keep);
               save();
+              if (OTP) OTP.signOut();
               closeOverlay();
               route();
               toast('Cleared');
@@ -2071,7 +2198,7 @@
     if (a === 'menu') return go('/menu');
     if (a === 'account') return go('/account');
     if (a === 'tab') return go('/tab/' + (S.sessionCode || ''));
-    if (a === 'start') return go('/start');
+    if (a === 'start') return openModeSheet(() => route());
     if (a === 'call') return openCallStaff();
   }
   /* ---------------- ready notifications ---------------- */
@@ -2104,6 +2231,7 @@
       });
       pollWaiterCall();
     }
+    if (tickCount % 10 === 0) resumePendingPayment();
     // Happy hour windows open and close on the clock, so re-check once a minute
     if (tickCount % 60 === 0) {
       refreshHappyHour().then((changed) => {
@@ -2125,17 +2253,16 @@
       case 'order': pageTrack(seg[1]); break;
       case 'tab': pageTab(seg[1]); break;
       case 'account': pageAccount(); break;
-      case 'start':
-        if (S.tableLocked && S.table) return go('/menu', true);
-        pageStart();
-        break;
+      case 'start': go('/menu', true); break;
       default:
-        if (needsModeChoice()) return go('/start', true);
         pageMenu();
     }
   }
 
   window.addEventListener('hashchange', route);
   Pizza.ensureDefs();
-  Promise.all([window.GVC_MENU_READY, refreshSoldOut(), refreshHappyHour()]).finally(() => route());
+  Promise.all([window.GVC_MENU_READY, refreshSoldOut(), refreshHappyHour()]).finally(() => {
+    route();
+    resumePendingPayment();
+  });
 })();

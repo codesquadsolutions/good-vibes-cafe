@@ -385,10 +385,35 @@ model FoodOrder {
   createdAt     DateTime        @default(now()) @map("created_at")
   updatedAt     DateTime        @updatedAt @map("updated_at")
 
+  onlinePayment OnlinePayment?
+
   @@index([status, createdAt])
   @@index([createdAt])
   @@index([sessionId])
   @@map("food_orders")
+}
+
+/// Razorpay checkout for QR prepay orders. The FoodOrder is only created once the signature checks out.
+model OnlinePayment {
+  id                String     @id @default(uuid())
+  razorpayOrderId   String     @unique @map("razorpay_order_id")
+  razorpayPaymentId String?    @unique @map("razorpay_payment_id")
+  /// Paise
+  amount            Int
+  currency          String     @default("INR")
+  /// CREATED | PAID
+  status            String     @default("CREATED")
+  customerPhone     String     @map("customer_phone")
+  /// Validated order body, placed with the kitchen after payment
+  orderPayload      Json       @map("order_payload")
+  foodOrderId       String?    @unique @map("food_order_id")
+  foodOrder         FoodOrder? @relation(fields: [foodOrderId], references: [id], onDelete: SetNull)
+  paidAt            DateTime?  @map("paid_at")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("online_payments")
 }
 
 model FoodOrderItem {

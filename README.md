@@ -102,6 +102,20 @@ npm run deploy:order
 
 Custom domain for QR ordering: attach `order.cafegoodvibes.in` to hosting site `good-vibes-cafe-order`, then add that origin to VPS `CORS_ORIGIN`.
 
+### Online prepay: phone OTP + Razorpay (order site)
+
+Pickup and pre-booked dine-in orders need a Firebase phone login, then Razorpay Checkout. `POST /api/orders` refuses them (402); they go through `POST /api/create-order` (API prices the cart, opens a Razorpay order) and `POST /api/verify-payment` (checks the signature, then sends the order to the kitchen with a `PAID ONLINE` note). QR table orders are unaffected.
+
+VPS `.env` needs `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (test keys `rzp_test_…`, swap for live keys at launch). The `online_payments` table is new, so run the `prisma db push` step on deploy.
+
+One-time, in the Firebase console for `good-vibes-cafe-mys` (Blaze plan required for SMS):
+
+1. Authentication → Sign-in method → enable **Phone**.
+2. Authentication → Settings → Authorized domains → add `order.cafegoodvibes.in` and `good-vibes-cafe-order.web.app`.
+3. Authentication → Settings → SMS region policy → allow only India.
+
+Deploy order: on the VPS add `FIREBASE_PROJECT_ID` and the Razorpay keys to `.env`, run the full backend deploy (new npm dependencies + schema), then `npm run deploy:order` right after. Between the two, pickup orders from the old site are refused.
+
 ---
 
 ## VPS — safe inspection (read-only)

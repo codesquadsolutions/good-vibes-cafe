@@ -6,6 +6,7 @@ import { prisma } from './lib/prisma';
 import { ensureDefaultData } from './lib/bootstrap';
 import publicRouter from './routes/public';
 import adminRouter from './routes/admin';
+import paymentsRouter from './routes/payments';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 dotenv.config();
@@ -61,6 +62,7 @@ app.get('/health', async (_req, res) => {
 });
 
 app.use('/api', publicRouter);
+app.use('/api', paymentsRouter);
 app.use('/api/admin', adminRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
