@@ -1,6 +1,5 @@
 export const ADMIN_MENU_KEYS = [
   'dashboard',
-  'floor',
   'billing',
   'today',
   'kitchen',
@@ -23,12 +22,11 @@ export type AdminMenuKey = (typeof ADMIN_MENU_KEYS)[number];
 
 export const ADMIN_MENU_LABELS: Record<AdminMenuKey, string> = {
   dashboard: 'Dashboard',
-  floor: 'Floor',
   billing: 'Billing',
   today: 'Today',
   kitchen: 'Kitchen',
   orders: 'Orders',
-  eightysix: '86 Board',
+  eightysix: 'Out of Stock',
   bookings: 'Bookings',
   spaces: 'Spaces',
   tables: 'Tables',

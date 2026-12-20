@@ -137,6 +137,13 @@ export const adminApi = {
       body: JSON.stringify(data),
     }),
   deleteMenuItem: (id) => request(`/api/admin/menu/items/${id}`, { method: 'DELETE' }),
+  uploadMenuItemImage: (id, blob) =>
+    request(`/api/admin/menu/items/${id}/image`, {
+      method: 'PUT',
+      headers: { 'Content-Type': blob.type || 'image/jpeg' },
+      body: blob,
+    }),
+  removeMenuItemImage: (id) => request(`/api/admin/menu/items/${id}/image`, { method: 'DELETE' }),
   kitchenOrders: () => request('/api/admin/orders/kitchen'),
   orderStats: () => request('/api/admin/orders/stats'),
   foodOrders: (params = {}) => {

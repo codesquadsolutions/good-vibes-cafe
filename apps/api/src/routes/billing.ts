@@ -231,6 +231,7 @@ router.get('/menu', async (_req, res, next) => {
               return {
                 id: item.id,
                 name: item.name,
+                code: item.code,
                 price,
                 basePrice: item.price,
                 happyHourPercent: price !== item.price ? rule?.discountPercent ?? null : null,

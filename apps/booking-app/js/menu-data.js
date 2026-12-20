@@ -29,7 +29,11 @@ window.PIZZA = {
     { id: 'peppers',    name: 'Capsicum',   price: 35 },
     { id: 'onion',      name: 'Onion',      price: 30 },
     { id: 'tomato',     name: 'Tomato',     price: 30 },
-    { id: 'zucchini',   name: 'Zucchini',   price: 40 }
+    { id: 'zucchini',   name: 'Zucchini',   price: 40 },
+    { id: 'corn',       name: 'Corn',       price: 35 },
+    { id: 'babycorn',   name: 'Baby Corn',  price: 40 },
+    { id: 'paneer',     name: 'Paneer',     price: 50 },
+    { id: 'jalapeno',   name: 'Jalape\u00F1o', price: 35 }
   ],
   maxPerTopping: 3,
   // Builder presets. Empty: the cafe's pizzas come from the live menu as regular items.

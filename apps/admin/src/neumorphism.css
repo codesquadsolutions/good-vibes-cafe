@@ -1,0 +1,536 @@
+/* —— Neumorphism theme layer (loaded after styles.css + features.css) —— */
+:root {
+  --neu-bg: #ebe2da;
+  --neu-bg-hi: #f2eae3;
+  --neu-dark: #cbbcb0;
+  --neu-light: #ffffff;
+  --neu-raise: 10px 10px 22px var(--neu-dark), -10px -10px 22px var(--neu-light);
+  --neu-raise-sm: 6px 6px 13px var(--neu-dark), -6px -6px 13px var(--neu-light);
+  --neu-raise-xs: 3px 3px 7px var(--neu-dark), -3px -3px 7px var(--neu-light);
+  --neu-press: inset 6px 6px 12px var(--neu-dark), inset -6px -6px 12px var(--neu-light);
+  --neu-press-sm: inset 3px 3px 7px var(--neu-dark), inset -3px -3px 7px var(--neu-light);
+  --neu-color-press: inset 3px 3px 7px rgba(0, 0, 0, 0.28), inset -2px -2px 6px rgba(255, 255, 255, 0.16);
+  --neu-ring: 0 0 0 2px rgba(92, 31, 40, 0.2);
+
+  --glass-dark: var(--neu-bg);
+  --glass-main: var(--neu-bg);
+  --glass-card: var(--neu-bg);
+  --glass-line: transparent;
+  --shadow: var(--neu-raise);
+}
+
+body {
+  background: var(--neu-bg);
+}
+
+.app-atmosphere {
+  background: var(--neu-bg);
+}
+
+.room {
+  display: none;
+}
+
+/* Shared surface reset: no glass blur, no hairline borders */
+.login-card,
+.dock,
+.app-topbar,
+.stage,
+.dash-calendar,
+.floor-kpi,
+.kpi-card,
+.panel,
+.space-card,
+.block-row,
+.booking-item,
+.table-row,
+.dash-cal-event,
+.kpi-chip,
+.stat-card,
+.ticket,
+.order-card,
+.open-tab-card,
+.eighty-six-board,
+.inv-row,
+.billing-product,
+.billing-tab-chip,
+.users-perm-chip,
+.dash-live-chip,
+.heat-badge,
+.live-dot {
+  background: var(--neu-bg);
+  border-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Raised — large */
+.login-card,
+.stage,
+.dock,
+.dock.open,
+.app-topbar {
+  box-shadow: var(--neu-raise);
+}
+
+/* Raised — cards */
+.dash-calendar,
+.floor-kpi,
+.kpi-card,
+.panel,
+.week-hero,
+.order-card,
+.floor-modal,
+.order-modal,
+.history-drawer,
+.waiter-flash-card {
+  box-shadow: var(--neu-raise-sm);
+}
+
+/* Raised — small items */
+.space-card,
+.block-row,
+.booking-item,
+.table-row,
+.dash-cal-event,
+.kpi-chip,
+.stat-card,
+.ticket,
+.open-tab-card,
+.inv-row,
+.billing-product,
+.billing-tab-chip,
+.users-perm-chip,
+.dash-live-chip,
+.heat-badge,
+.live-dot,
+.seal,
+.brand-mark,
+.boot-mark {
+  box-shadow: var(--neu-raise-xs);
+}
+
+.seal,
+.brand-mark,
+.boot-mark {
+  background: linear-gradient(145deg, var(--neu-bg-hi), var(--neu-bg));
+}
+
+/* Recessed wells */
+.kitchen-col,
+.eighty-six-board,
+.dock-search,
+.billing-search,
+.inv-meter,
+.seg-control,
+.booking-detail-row,
+.booking-detail-notes {
+  background: var(--neu-bg);
+  border-color: transparent;
+  box-shadow: var(--neu-press-sm);
+}
+
+.kitchen-col header {
+  border-bottom-color: rgba(92, 31, 40, 0.08);
+}
+
+.kpi-card::after {
+  display: none;
+}
+
+.floor-kpi:hover,
+.kpi-card-btn:hover,
+.billing-product:hover {
+  border-color: transparent;
+  box-shadow: var(--neu-raise-sm);
+}
+
+.floor-kpi:active,
+.kpi-card-btn:active,
+.billing-product:active,
+button.kpi-chip:active {
+  transform: none;
+  box-shadow: var(--neu-press-sm);
+}
+
+button.kpi-chip.active,
+.kpi-chip.active {
+  border-color: transparent;
+  box-shadow: var(--neu-press-sm);
+}
+
+.floor-kpi-accent,
+.week-hero {
+  box-shadow: var(--neu-raise-sm);
+}
+
+.floor-kpi-icon {
+  background: var(--neu-bg);
+  box-shadow: var(--neu-raise-xs);
+}
+
+.floor-kpi-accent .floor-kpi-icon {
+  box-shadow: none;
+}
+
+/* —— Dock (sidebar) —— */
+.dock {
+  color: var(--ink);
+}
+
+.dock-toggle {
+  background: var(--neu-bg);
+  color: var(--wine-deep);
+  box-shadow: var(--neu-raise-xs);
+}
+
+.dock-search {
+  color: var(--muted);
+}
+
+.dock-search input {
+  color: var(--ink);
+}
+
+.dock-search input::placeholder,
+.typed-hint {
+  color: rgba(36, 20, 20, 0.45);
+}
+
+.typed-hint::after {
+  background: rgba(36, 20, 20, 0.6);
+}
+
+.kbd {
+  background: var(--neu-bg);
+  border-color: transparent;
+  color: var(--muted);
+  box-shadow: var(--neu-raise-xs);
+}
+
+.dock-nav-wrap {
+  scrollbar-color: rgba(92, 31, 40, 0.25) transparent;
+}
+
+.dock-nav-wrap::-webkit-scrollbar-thumb {
+  background: rgba(92, 31, 40, 0.2);
+}
+
+.dock-nav-wrap::-webkit-scrollbar-thumb:hover {
+  background: rgba(92, 31, 40, 0.35);
+}
+
+.dock-label {
+  color: rgba(36, 20, 20, 0.45);
+  background: rgba(92, 31, 40, 0.16);
+}
+
+.dock-link {
+  color: rgba(36, 20, 20, 0.72);
+}
+
+.dock-link:hover {
+  background: transparent;
+  color: var(--wine);
+}
+
+.dock-link.active {
+  background: var(--neu-bg);
+  color: var(--wine-deep);
+  box-shadow: var(--neu-press-sm);
+}
+
+.dock-foot::before {
+  background: rgba(92, 31, 40, 0.16);
+}
+
+.dock-meta {
+  background: var(--neu-bg);
+  border-color: transparent;
+  color: var(--muted);
+  box-shadow: var(--neu-press-sm);
+}
+
+.dock-meta-btn:hover {
+  background: var(--neu-bg);
+  border-color: transparent;
+}
+
+.dock-meta strong {
+  color: var(--ink);
+}
+
+/* —— Top bar —— */
+.app-topbar {
+  color: var(--ink);
+}
+
+.hamburger-btn {
+  background: var(--neu-bg);
+  color: var(--wine-deep);
+  box-shadow: var(--neu-raise-xs);
+}
+
+.hamburger-btn:active {
+  background: var(--neu-bg);
+  box-shadow: var(--neu-press-sm);
+}
+
+.profile-avatar {
+  box-shadow: var(--neu-raise-xs);
+}
+
+/* —— Form controls —— */
+.input,
+.select,
+.occupy-modal .party-custom input {
+  border-color: transparent;
+  background-color: var(--neu-bg);
+  box-shadow: var(--neu-press-sm);
+}
+
+.input:hover,
+.select:hover {
+  border-color: transparent;
+  background-color: var(--neu-bg);
+}
+
+.input:focus,
+.select:focus {
+  border-color: transparent;
+  background-color: var(--neu-bg);
+  box-shadow: var(--neu-press-sm), var(--neu-ring);
+}
+
+.select:disabled,
+.input:disabled {
+  background-color: var(--neu-bg);
+  box-shadow: none;
+}
+
+.select option {
+  background: var(--neu-bg-hi);
+}
+
+.bookings-date-clear {
+  background: var(--neu-bg);
+  box-shadow: var(--neu-raise-xs);
+}
+
+/* —— Buttons —— */
+.btn {
+  border-color: transparent;
+  box-shadow: var(--neu-raise-xs);
+  transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.18s ease, color 0.15s ease;
+}
+
+.btn:active {
+  transform: none;
+  box-shadow: var(--neu-press-sm);
+}
+
+.btn-outline,
+.btn-ghost,
+.btn-danger,
+.btn-fab-light,
+.btn-light {
+  background: var(--neu-bg);
+  border-color: transparent;
+}
+
+.btn-outline:hover,
+.btn-ghost:hover {
+  color: var(--wine);
+}
+
+.btn-dark,
+.btn-saffron,
+.btn-brick,
+.btn-bamboo,
+.btn-fab.btn-dark {
+  box-shadow: var(--neu-raise-sm), inset 1px 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.btn-dark:active,
+.btn-saffron:active,
+.btn-brick:active,
+.btn-bamboo:active,
+.btn-fab.btn-dark:active {
+  box-shadow: var(--neu-color-press);
+}
+
+.btn-fab,
+.btn-fab-light {
+  box-shadow: var(--neu-raise-sm);
+}
+
+.btn-fab:active {
+  box-shadow: var(--neu-press-sm);
+}
+
+.week-hero .btn-light {
+  background: var(--neu-bg);
+}
+
+.week-hero [class*='btn'],
+.floor-kpi-accent [class*='btn'],
+.waiter-tray [class*='btn'] {
+  box-shadow: 4px 4px 10px rgba(0, 0, 0, 0.35), -2px -2px 6px rgba(255, 255, 255, 0.06);
+}
+
+.week-hero [class*='btn']:active,
+.floor-kpi-accent [class*='btn']:active,
+.waiter-tray [class*='btn']:active {
+  box-shadow: var(--neu-color-press);
+}
+
+/* —— Segmented controls, chips, pills —— */
+.seg-control button.active {
+  background: var(--neu-bg);
+  color: var(--wine-deep);
+  box-shadow: var(--neu-raise-xs);
+}
+
+.filter-chip,
+.menu-page .menu-tab,
+.floor-space-chip,
+.billing-tip-chip,
+.check-pill,
+.party-chip,
+.utm-pill,
+.avail-switch {
+  background: var(--neu-bg);
+  border-color: transparent;
+  box-shadow: var(--neu-raise-xs);
+  transition: box-shadow 0.18s ease, color 0.15s ease;
+}
+
+.filter-chip:hover,
+.menu-page .menu-tab:hover,
+.floor-space-chip:hover,
+.billing-tip-chip:hover {
+  border-color: transparent;
+  color: var(--wine);
+}
+
+.filter-chip.active,
+.menu-page .menu-tab.active,
+.floor-space-chip.active,
+.billing-tip-chip.active,
+.bookings-pending-btn.is-active,
+.party-chip.active,
+.dash-cal-chip.active,
+.billing-tab-chip.active,
+.users-perm-chip.on,
+.avail-switch.on {
+  background: var(--neu-bg);
+  border-color: transparent;
+  color: var(--wine-deep);
+  font-weight: 700;
+  box-shadow: var(--neu-press-sm);
+}
+
+.filter-chip.active span,
+.bookings-pending-btn.is-active .bookings-pending-count {
+  background: rgba(92, 31, 40, 0.12);
+  color: var(--wine-deep);
+}
+
+.dash-cal-chip.active strong {
+  color: var(--wine-deep);
+}
+
+.dash-cal-chip.active i {
+  background: var(--brick);
+}
+
+.avail-switch-track {
+  box-shadow: inset 1px 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.meta-chips span {
+  background: var(--neu-bg);
+  border-color: transparent;
+  box-shadow: var(--neu-press-sm);
+}
+
+/* —— Floor map tiles (status colours kept) —— */
+.table-tile.four-top {
+  background: var(--neu-bg);
+  border-color: transparent;
+  box-shadow: var(--neu-raise-sm);
+}
+
+.table-tile.four-top:hover {
+  box-shadow: var(--neu-raise);
+}
+
+.table-tile.four-top.selected {
+  box-shadow: var(--neu-raise-sm), var(--neu-ring);
+}
+
+.table-tile.four-top.bill_requested {
+  box-shadow: var(--neu-raise-sm), 0 0 0 2px rgba(196, 40, 28, 0.38);
+}
+
+.billing-product-grid {
+  padding: 6px;
+}
+
+/* —— Overlays —— */
+.dock-scrim,
+.floor-modal-scrim,
+.order-modal-scrim,
+.history-scrim {
+  background: rgba(120, 98, 86, 0.32);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.floor-modal,
+.order-modal,
+.history-drawer,
+.waiter-flash-card,
+.ticket-menu-pop {
+  background: var(--neu-bg);
+  border-color: transparent;
+}
+
+.ticket-menu-pop {
+  box-shadow: var(--neu-raise-sm);
+}
+
+.dock:not(.open) .dock-link[data-tip]::after {
+  background: var(--neu-bg);
+  box-shadow: var(--neu-raise-xs);
+}
+
+/* —— Boot intro —— */
+.boot {
+  background: var(--neu-bg);
+}
+
+.boot-stage {
+  color: var(--wine-deep);
+}
+
+.boot-tag {
+  color: var(--muted);
+}
+
+.boot-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--neu-bg);
+  box-shadow: var(--neu-press-sm);
+}
+
+@media (max-width: 980px) {
+  .dock.open {
+    box-shadow: var(--neu-raise);
+  }
+
+  .kitchen-page .kitchen-kpis {
+    background: var(--neu-bg);
+  }
+}

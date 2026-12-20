@@ -15,6 +15,7 @@ import { reverseStockForOrders } from '../lib/stock';
 import { nowIstParts } from '../lib/time';
 import { createFoodOrderSchema, isPrepayOrder, placeQrOrder, priceQrOrder } from '../lib/qrOrders';
 import { serializeWaiterCall } from '../lib/waiterCalls';
+import { menuItemImagePath } from '../lib/menuImages';
 
 const router = Router();
 
@@ -81,16 +82,44 @@ router.get('/menu', async (_req, res, next) => {
           select: {
             id: true,
             name: true,
+            code: true,
             price: true,
             note: true,
             sortOrder: true,
             available: true,
             catalogKey: true,
+            imageUpdatedAt: true,
           },
         },
       },
     });
-    res.json({ categories });
+    res.json({
+      categories: categories.map((cat) => ({
+        ...cat,
+        items: cat.items.map(({ imageUpdatedAt, ...item }) => ({
+          ...item,
+          imageUrl: menuItemImagePath({ id: item.id, imageUpdatedAt }),
+        })),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/menu/items/:id/image', async (req, res, next) => {
+  try {
+    const image = await prisma.menuItemImage.findUnique({ where: { menuItemId: req.params.id } });
+    if (!image) {
+      return res.status(404).json({ error: 'No image for this menu item' });
+    }
+    res.set('Content-Type', image.mimeType);
+    res.set(
+      'Cache-Control',
+      req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
+    );
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.send(Buffer.from(image.data));
   } catch (err) {
     next(err);
   }

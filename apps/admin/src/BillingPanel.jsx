@@ -47,12 +47,12 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [mode, setMode] = useState('dine_in');
   const [categories, setCategories] = useState([]);
   const [openTabs, setOpenTabs] = useState([]);
-  const [tables, setTables] = useState([]);
+  const [floorTables, setFloorTables] = useState([]);
   const [shop, setShop] = useState(null);
   const [q, setQ] = useState('');
   const [cart, setCart] = useState([]);
   const [selectedTabId, setSelectedTabId] = useState(settleSessionId || '');
-  const [newTableId, setNewTableId] = useState('');
+  const [mergeIntoId, setMergeIntoId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
   const [tipAmount, setTipAmount] = useState(0);
   const [tipCustom, setTipCustom] = useState(false);
@@ -69,16 +69,16 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   const load = async () => {
     try {
-      const [menuRes, tabsRes, shopRes, tablesRes] = await Promise.all([
+      const [menuRes, tabsRes, shopRes, floorRes] = await Promise.all([
         adminApi.billingMenu(),
         adminApi.billingOpenTabs(),
         adminApi.billingShop(),
-        adminApi.tables(),
+        adminApi.billingFloor(),
       ]);
       setCategories(menuRes.categories || []);
       setOpenTabs(tabsRes.sessions || []);
       setShop(shopRes.shop || null);
-      setTables(tablesRes.tables || []);
+      setFloorTables(floorRes.tables || []);
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not load billing');
     }
@@ -90,7 +90,15 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   }, []);
 
   useLiveRefresh(load, {
-    types: ['order.created', 'order.updated', 'session.updated', 'bill.requested', 'menu.updated'],
+    types: [
+      'order.created',
+      'order.updated',
+      'session.updated',
+      'bill.requested',
+      'menu.updated',
+      'waiter.call',
+      'waiter.updated',
+    ],
     fastMs: 30000,
     slowMs: 120000,
     debounceMs: 400,
@@ -119,21 +127,35 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   const products = useMemo(() => {
     const needle = q.trim().toLowerCase();
+    const isNumber = /^\d+$/.test(needle);
     const rows = [];
     for (const cat of categories) {
       for (const item of cat.items || []) {
         if (!item.price && item.price !== 0) continue;
-        if (
-          needle &&
-          !`${item.name} ${cat.name}`.toLowerCase().includes(needle)
-        ) {
-          continue;
+        const code = item.code != null ? String(item.code) : '';
+        if (needle) {
+          const hit = isNumber
+            ? code.startsWith(needle)
+            : `${item.name} ${cat.name}`.toLowerCase().includes(needle);
+          if (!hit) continue;
         }
         rows.push({ ...item, categoryName: cat.name });
       }
     }
+    if (isNumber) rows.sort((a, b) => (String(b.code) === needle) - (String(a.code) === needle));
     return rows;
   }, [categories, q]);
+
+  /** Enter on an exact item number (or a single result) adds it, so staff can key in orders by number. */
+  const onSearchKeyDown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const needle = q.trim();
+    const pick = products.find((p) => String(p.code) === needle) || (products.length === 1 ? products[0] : null);
+    if (!pick) return;
+    addToCart(pick);
+    setQ('');
+  };
 
   const dineLines = useMemo(() => {
     if (!selectedTab) return [];
@@ -157,29 +179,31 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     return lines;
   }, [selectedTab]);
 
-  const occupiedTableNumbers = useMemo(() => {
-    const set = new Set();
-    for (const tab of openTabs) {
-      if (tab.tableNumber != null) set.add(Number(tab.tableNumber));
+  const tableGroups = useMemo(() => {
+    const groups = new Map();
+    for (const t of floorTables) {
+      const key = t.spaceId || 'none';
+      if (!groups.has(key)) groups.set(key, { id: key, name: t.space || 'Tables', tables: [] });
+      groups.get(key).tables.push(t);
     }
-    return set;
-  }, [openTabs]);
+    return [...groups.values()];
+  }, [floorTables]);
 
-  const freeTables = useMemo(() => {
-    return (tables || [])
-      .filter((t) => t.active !== false)
-      .filter((t) => {
-        if (t.orderNumber == null) return true;
-        return !occupiedTableNumbers.has(Number(t.orderNumber));
-      })
-      .slice()
-      .sort((a, b) => {
-        const an = a.orderNumber == null ? 999 : Number(a.orderNumber);
-        const bn = b.orderNumber == null ? 999 : Number(b.orderNumber);
-        if (an !== bn) return an - bn;
-        return String(a.label || '').localeCompare(String(b.label || ''));
-      });
-  }, [tables, occupiedTableNumbers]);
+  /** Open tabs whose table number has no active table tile (e.g. table since deactivated). */
+  const unmappedTabs = useMemo(() => {
+    const shown = new Set(floorTables.filter((t) => t.session).map((t) => t.session.id));
+    return openTabs.filter((tab) => !shown.has(tab.id));
+  }, [floorTables, openTabs]);
+
+  const freeCount = floorTables.filter((t) => !t.session).length;
+
+  const labelByNumber = useMemo(
+    () => new Map(floorTables.filter((t) => t.orderNumber != null).map((t) => [t.orderNumber, t.label])),
+    [floorTables],
+  );
+  /** Staff know tables by their label; the QR number (tableNumber) can differ from it. */
+  const tabName = (session) =>
+    (session && labelByNumber.get(Number(session.tableNumber))) || `T${session?.tableNumber ?? ''}`;
 
   const activeLines = mode === 'takeaway' ? cart : dineLines;
   const preview = useMemo(
@@ -216,23 +240,34 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setNotice('');
   };
 
-  const openTableTab = async () => {
-    if (!newTableId) {
-      onError?.('Choose a table');
+  const selectTab = (sessionId) => {
+    setSelectedTabId(sessionId);
+    setMergeIntoId('');
+    setCart([]);
+  };
+
+  const onTableTap = (table) => {
+    if (busy) return;
+    if (table.session) {
+      selectTab(table.session.id);
       return;
     }
+    openTableTab(table);
+  };
+
+  const openTableTab = async (table) => {
     setBusy(true);
     setNotice('');
     try {
       const res = await adminApi.billingOpenTab({
-        tableId: newTableId,
+        tableId: table.id,
         customerName: customerName.trim() || null,
         customerPhone: customerPhone.trim() || null,
       });
-      setNewTableId('');
+      setMergeIntoId('');
       setSelectedTabId(res.session.id);
       setCart([]);
-      setNotice(`Table ${res.session.tableNumber} opened`);
+      setNotice(`${table.label} opened`);
       await load();
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not open tab');
@@ -272,10 +307,55 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
         return [res.session, ...next];
       });
       setSelectedTabId(res.session.id);
-      setNotice(`Added to table ${res.session.tableNumber}`);
+      setNotice(`Added to ${tabName(res.session)}`);
       await load();
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not add items');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const freeSelectedTab = async () => {
+    if (!selectedTab) return;
+    const hasOrders = Number(selectedTab.billTotal) > 0 || dineLines.length > 0;
+    if (
+      hasOrders &&
+      !window.confirm(
+        `Make ${tabName(selectedTab)} free? This cancels the tab (${money(selectedTab.billTotal)}) and its open kitchen tickets. It cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setNotice('');
+    try {
+      await adminApi.billingCancelSession(selectedTab.id, { reason: 'Freed from billing' });
+      setNotice(`${tabName(selectedTab)} is free`);
+      selectTab('');
+      await load();
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not free table');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mergeSelectedTab = async () => {
+    if (!selectedTab || !mergeIntoId) return;
+    const target = openTabs.find((s) => s.id === mergeIntoId);
+    setBusy(true);
+    setNotice('');
+    try {
+      await adminApi.billingMergeSessions({
+        sourceSessionId: selectedTab.id,
+        targetSessionId: mergeIntoId,
+      });
+      setNotice(`${tabName(selectedTab)} merged into ${target ? tabName(target) : 'the other table'}`);
+      selectTab(mergeIntoId);
+      await load();
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not merge tabs');
     } finally {
       setBusy(false);
     }
@@ -298,7 +378,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setCustomerPhone('');
     setUpiRef('');
     setSelectedTabId('');
-    setNewTableId('');
+    setMergeIntoId('');
     setShowUpiPay(false);
     setCopiedUpi(false);
     setNotice('');
@@ -373,14 +453,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   return (
     <section className="page-section billing-pos">
-      <div className="stage-top">
-        <div>
-          <p className="label">Billing</p>
-          <h2 style={{ margin: '4px 0 0' }}>Counter POS</h2>
-          <p className="muted" style={{ margin: '6px 0 0' }}>
-            Takeaway walk-up or settle dine-in tabs with Cash / UPI · GST inclusive
-          </p>
-        </div>
+      <div className="billing-topbar">
+        <h2>Counter POS</h2>
         <div className="billing-mode-toggle" role="tablist" aria-label="Sale mode">
           <button
             type="button"
@@ -404,75 +478,128 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
       {notice ? <div className="success-box">{notice}</div> : null}
 
+      {mode === 'dine_in' ? (
+        <div className="panel billing-tables-strip">
+          <div className="billing-tables-head">
+            <h3 className="label">
+              Tables · {floorTables.length - freeCount} occupied · {freeCount} free
+            </h3>
+            <div className="billing-table-legend" aria-hidden="true">
+              <span className="is-free">Free</span>
+              <span className="is-busy">Occupied</span>
+            </div>
+          </div>
+          {!floorTables.length ? (
+            <div className="empty-state" style={{ padding: 24 }}>
+              No active tables yet. Add tables under Tables and assign a QR number.
+            </div>
+          ) : (
+            <div className="billing-table-groups">
+              {tableGroups.map((group) => (
+                <div key={group.id} className="billing-table-group">
+                  {tableGroups.length > 1 ? <p className="billing-table-space">{group.name}</p> : null}
+                  <div className="billing-table-grid">
+                    {group.tables.map((t) => {
+                      const isBusy = !!t.session;
+                      const isBill = t.status === 'bill_requested';
+                      const isActive = isBusy && t.session.id === selectedTabId;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={`billing-table-sq ${isBusy ? 'is-busy' : 'is-free'}${isActive ? ' active' : ''}${isBill ? ' is-bill' : ''}`}
+                          disabled={busy && !isBusy}
+                          aria-pressed={isActive}
+                          aria-label={`${t.label}, ${isBusy ? `occupied, ${money(t.session.billTotal)}` : 'free, tap to open a tab'}${isBill ? ', bill requested' : ''}${t.waiterCallAt ? ', calling staff' : ''}`}
+                          title={isBusy ? `${t.label} · ${t.session.coverCount || 1} pax` : `${t.label} · tap to open tab`}
+                          onClick={() => onTableTap(t)}
+                        >
+                          <strong>{t.label}</strong>
+                          <span>{isBusy ? money(t.session.billTotal) : 'Free'}</span>
+                          {isBill ? <em>Bill</em> : null}
+                          {t.waiterCallAt ? <i className="billing-table-call" aria-hidden="true" /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {unmappedTabs.length ? (
+            <div className="billing-tabs-list">
+              {unmappedTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`billing-tab-chip ${selectedTabId === tab.id ? 'active' : ''}`}
+                  onClick={() => selectTab(tab.id)}
+                >
+                  <strong>{tabName(tab)}</strong>
+                  <span>{money(tab.billTotal)}</span>
+                  <em>{tab.status === 'bill_requested' ? 'Bill requested' : 'Open'}</em>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {selectedTab ? (
+            <div className="billing-tab-actions">
+              <span className="billing-tab-actions-title">
+                <strong>{tabName(selectedTab)}</strong> · {selectedTab.coverCount || 1} pax ·{' '}
+                {money(selectedTab.billTotal)}
+              </span>
+              {openTabs.length > 1 ? (
+                <>
+                  <select
+                    className="select"
+                    value={mergeIntoId}
+                    onChange={(e) => setMergeIntoId(e.target.value)}
+                    aria-label="Merge this tab into another table"
+                  >
+                    <option value="">Merge into…</option>
+                    {openTabs
+                      .filter((s) => s.id !== selectedTab.id)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {tabName(s)} · {money(s.billTotal)}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={busy || !mergeIntoId}
+                    onClick={mergeSelectedTab}
+                  >
+                    Merge
+                  </button>
+                </>
+              ) : null}
+              <button type="button" className="btn btn-danger" disabled={busy} onClick={freeSelectedTab}>
+                Make free
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="billing-grid">
         <div className="billing-shelf panel">
           {mode === 'dine_in' ? (
             <div className="billing-tabs-block">
-              <div className="billing-open-tab-row">
-                <label className="field billing-open-tab-field">
-                  <span>Open table</span>
-                  <select
-                    className="select"
-                    value={newTableId}
-                    onChange={(e) => setNewTableId(e.target.value)}
-                  >
-                    <option value="">Choose table…</option>
-                    {freeTables.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.orderNumber != null ? `T${t.orderNumber} · ` : ''}
-                        {t.label || 'Table'}
-                        {t.space?.name ? ` · ${t.space.name}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-dark"
-                  disabled={busy || !newTableId}
-                  onClick={openTableTab}
-                >
-                  Open tab
-                </button>
-              </div>
-
-              <h3 className="label" style={{ marginTop: 14 }}>
-                Open tabs
-              </h3>
-              {!openTabs.length ? (
-                <div className="empty-state" style={{ padding: 24 }}>
-                  No open tabs yet. Choose a table above, or wait for a QR order.
-                </div>
-              ) : (
-                <div className="billing-tabs-list">
-                  {openTabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      className={`billing-tab-chip ${selectedTabId === tab.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedTabId(tab.id);
-                        setCart([]);
-                      }}
-                    >
-                      <strong>T{tab.tableNumber}</strong>
-                      <span>{money(tab.billTotal)}</span>
-                      <em>{tab.status === 'bill_requested' ? 'Bill requested' : 'Open'}</em>
-                    </button>
-                  ))}
-                </div>
-              )}
-
               {selectedTabId ? (
                 <>
-                  <div className="toolbar-row" style={{ marginTop: 14 }}>
+                  <div className="toolbar-row">
                     <label className="billing-search">
                       <Search size={16} />
                       <input
                         type="search"
-                        placeholder="Add items to this tab…"
+                        placeholder="Item no. or name, Enter to add…"
                         value={q}
                         onChange={(e) => setQ(e.target.value)}
+                        onKeyDown={onSearchKeyDown}
                       />
                     </label>
                   </div>
@@ -484,7 +611,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                         className="billing-product"
                         onClick={() => addToCart(item)}
                       >
-                        <span className="billing-product-name">{item.name}</span>
+                        <span className="billing-product-name">
+                          {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
+                          {item.name}
+                        </span>
                         <span className="billing-product-meta">{item.categoryName}</span>
                         <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
                           {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
@@ -500,7 +630,11 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                     ) : null}
                   </div>
                 </>
-              ) : null}
+              ) : (
+                <div className="empty-state" style={{ padding: 24 }}>
+                  Tap a table above to open or select its tab, then add items here.
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -509,9 +643,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                   <Search size={16} />
                   <input
                     type="search"
-                    placeholder="Search menu…"
+                    placeholder="Item no. or name, Enter to add…"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
+                    onKeyDown={onSearchKeyDown}
                   />
                 </label>
               </div>
@@ -523,7 +658,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                     className="billing-product"
                     onClick={() => addToCart(item)}
                   >
-                    <span className="billing-product-name">{item.name}</span>
+                    <span className="billing-product-name">
+                      {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
+                      {item.name}
+                    </span>
                     <span className="billing-product-meta">{item.categoryName}</span>
                     <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
                           {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
@@ -645,7 +783,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                   ? 'Tap items to build the cart.'
                   : selectedTabId
                     ? 'Tab is empty — add items from the menu.'
-                    : 'Open or select a table tab.'}
+                    : 'Tap a table to open or select its tab.'}
               </li>
             ) : null}
           </ul>

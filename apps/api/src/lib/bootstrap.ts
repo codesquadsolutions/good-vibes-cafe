@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from './prisma';
 import { writeAudit } from './audit';
+import { assignMissingMenuCodes } from './menuCodes';
 
 /** Legacy slugs → current brand spaces (COMET / COSMO / MARS / ORBIT). */
 const SPACE_SLUG_ALIASES: Record<string, string> = {
@@ -499,4 +500,7 @@ export async function ensureDefaultData() {
     }
     await writeAudit({ action: 'menu.seed_add', entity: 'menu_item', entityId: catalogKey });
   }
+
+  const numbered = await assignMissingMenuCodes();
+  if (numbered) console.log(`Numbered ${numbered} menu items`);
 }

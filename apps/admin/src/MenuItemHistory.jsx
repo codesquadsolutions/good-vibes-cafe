@@ -5,6 +5,7 @@ import { adminApi } from './lib/api';
 
 const FIELD_LABELS = {
   name: 'Name',
+  code: 'Item no.',
   price: 'Price',
   note: 'Note',
   categoryId: 'Category',
@@ -23,8 +24,10 @@ const ACTION_LABELS = {
   created: 'Created',
   updated: 'Edited',
   deleted: 'Deleted',
-  sold_out: 'Marked unavailable',
-  restocked: 'Marked available',
+  sold_out: 'Marked out of stock',
+  restocked: 'Marked back in stock',
+  image_updated: 'Photo uploaded',
+  image_removed: 'Photo removed',
 };
 
 function formatValue(field, value, lookups) {

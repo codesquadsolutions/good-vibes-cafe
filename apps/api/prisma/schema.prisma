@@ -151,6 +151,8 @@ model MenuItem {
   categoryId       String       @map("category_id")
   category         MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   name             String
+  /// Short number staff type at the counter (e.g. 101). Category n uses n01–n99.
+  code             Int?         @unique
   price            Int?
   note             String?
   sortOrder        Int          @default(0) @map("sort_order")
@@ -168,6 +170,9 @@ model MenuItem {
   stockItem        StockItem?   @relation(fields: [stockItemId], references: [id], onDelete: SetNull)
   /// Stock units used per one sold (e.g. 1 bun, 0.25 kg).
   stockPerUnit     Float        @default(1) @map("stock_per_unit")
+  /// Set when a photo is uploaded; doubles as the cache-busting version in the image URL.
+  imageUpdatedAt   DateTime?    @map("image_updated_at")
+  image            MenuItemImage?
   createdAt        DateTime     @default(now()) @map("created_at")
   updatedAt        DateTime     @updatedAt @map("updated_at")
 
@@ -175,6 +180,17 @@ model MenuItem {
   @@index([available])
   @@index([stockItemId])
   @@map("menu_items")
+}
+
+/// Kept out of menu_items so menu listings never load the image bytes.
+model MenuItemImage {
+  menuItemId String   @id @map("menu_item_id")
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  mimeType   String   @map("mime_type")
+  data       Bytes
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("menu_item_images")
 }
 
 model StockItem {

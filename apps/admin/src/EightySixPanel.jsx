@@ -14,7 +14,7 @@ export default function EightySixPanel({ onError }) {
       const res = await adminApi.menuCategories();
       setCategories(res.categories || []);
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Could not load 86 board');
+      onError?.(err instanceof Error ? err.message : 'Could not load out of stock list');
     } finally {
       setLoading(false);
     }
@@ -42,6 +42,9 @@ export default function EightySixPanel({ onError }) {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (!needle) return items;
+    if (/^\d+$/.test(needle)) {
+      return items.filter((item) => item.code != null && String(item.code).startsWith(needle));
+    }
     return items.filter((item) => {
       const hay = `${item.name || ''} ${item.categoryName || ''} ${item.note || ''}`.toLowerCase();
       return hay.includes(needle);
@@ -79,7 +82,7 @@ export default function EightySixPanel({ onError }) {
         })),
       );
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Could not update 86 status');
+      onError?.(err instanceof Error ? err.message : 'Could not update stock status');
     } finally {
       setSavingId('');
     }
@@ -91,9 +94,9 @@ export default function EightySixPanel({ onError }) {
         <div className="greeting">
           <h1 className="page-title">
             <Ban size={18} className="orders-title-icon" aria-hidden="true" />
-            86 Board
+            Out of Stock
           </h1>
-          <p>Mark sold-out menu items so they hide on billing and QR ordering.</p>
+          <p>Mark items that have run out so they can't be ordered on billing or QR ordering.</p>
         </div>
       </div>
 
@@ -101,13 +104,13 @@ export default function EightySixPanel({ onError }) {
         <div className="stat-card">
           <div>
             <strong>{heldCount}</strong>
-            <span>Items 86’d</span>
+            <span>Out of stock</span>
           </div>
         </div>
         <div className="stat-card">
           <div>
             <strong>{items.length - heldCount}</strong>
-            <span>Available</span>
+            <span>In stock</span>
           </div>
         </div>
         <div className="stat-card">
@@ -122,12 +125,12 @@ export default function EightySixPanel({ onError }) {
         <header className="eighty-six-board-head">
           <div>
             <h2>All menu items</h2>
-            <p>Tap an item to mark it sold out or available again.</p>
+            <p>Tap an item to mark it out of stock or back in stock.</p>
           </div>
           <input
             type="search"
             className="eighty-six-search"
-            placeholder="Search menu…"
+            placeholder="Search name or item no.…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search menu items"
@@ -135,7 +138,7 @@ export default function EightySixPanel({ onError }) {
         </header>
 
         {loading ? (
-          <div className="empty-state">Loading 86 board…</div>
+          <div className="empty-state">Loading menu items…</div>
         ) : !items.length ? (
           <div className="empty-state">No active menu items yet. Add items under Menu.</div>
         ) : !filtered.length ? (
@@ -157,6 +160,7 @@ export default function EightySixPanel({ onError }) {
                         onClick={() => toggleAvailable(item)}
                       >
                         <span>
+                          {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
                           {item.name}
                           {item.price != null ? (
                             <em className="eighty-six-price">
@@ -164,7 +168,7 @@ export default function EightySixPanel({ onError }) {
                             </em>
                           ) : null}
                         </span>
-                        <strong>{held ? '86’d' : 'Available'}</strong>
+                        <strong>{held ? 'Out of stock' : 'In stock'}</strong>
                       </button>
                     );
                   })}

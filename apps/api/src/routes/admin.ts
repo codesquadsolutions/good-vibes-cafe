@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { BookingStatus, BookingType, FoodOrderStatus, Prisma, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma';
 import {
   adminAuthMiddleware,
   AuthedRequest,
+  requireMenuAccess,
   requireUserManager,
   signAdminToken,
 } from '../middleware/auth';
@@ -35,8 +36,22 @@ import { publishCafeEvent, subscribeCafeEvents } from '../lib/events';
 import { reverseStockForOrders } from '../lib/stock';
 import { diffFields, writeAudit } from '../lib/audit';
 import { serializeWaiterCall } from '../lib/waiterCalls';
+import { MENU_IMAGE_MAX_BYTES, MENU_IMAGE_TYPES } from '../lib/menuImages';
+import { nextMenuCode } from '../lib/menuCodes';
 
 const router = Router();
+
+/** Trust the file's magic bytes, not the client-sent Content-Type. */
+function sniffImageType(buf: Buffer): string | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return 'image/png';
+  }
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
+}
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -182,9 +197,15 @@ const menuPriceSchema = z
   .union([z.coerce.number().int().min(0).max(99999), z.null()])
   .optional();
 
+/** null / omitted = pick the next free number in the item's category. */
+const menuCodeSchema = z
+  .union([z.coerce.number().int().min(1).max(99999), z.null()])
+  .optional();
+
 const createMenuItemSchema = z.object({
   categoryId: z.string().uuid(),
   name: z.string().trim().min(1).max(140),
+  code: menuCodeSchema,
   price: menuPriceSchema,
   note: z.string().trim().max(300).nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
@@ -200,6 +221,7 @@ const createMenuItemSchema = z.object({
 
 const MENU_ITEM_AUDIT_FIELDS = [
   'name',
+  'code',
   'price',
   'note',
   'categoryId',
@@ -217,6 +239,7 @@ const MENU_ITEM_AUDIT_FIELDS = [
 const updateMenuItemSchema = z.object({
   categoryId: z.string().uuid().optional(),
   name: z.string().trim().min(1).max(140).optional(),
+  code: menuCodeSchema,
   price: menuPriceSchema,
   note: z.string().trim().max(300).nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional(),
@@ -1391,17 +1414,25 @@ router.post('/menu/items', async (req: AuthedRequest, res, next) => {
         return res.status(409).json({ error: `QR key "${data.catalogKey}" is already used by ${clash.name}` });
       }
     }
+    if (data.code != null) {
+      const clash = await prisma.menuItem.findUnique({ where: { code: data.code } });
+      if (clash) {
+        return res.status(409).json({ error: `Item no. ${data.code} is already used by ${clash.name}` });
+      }
+    }
 
     const maxSort = await prisma.menuItem.aggregate({
       where: { categoryId: data.categoryId },
       _max: { sortOrder: true },
     });
     const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+    const code = data.code ?? (await nextMenuCode(data.categoryId));
 
     const item = await prisma.menuItem.create({
       data: {
         categoryId: data.categoryId,
         name: data.name,
+        code,
         price: data.price ?? null,
         note: data.note ?? null,
         sortOrder,
@@ -1473,12 +1504,25 @@ router.patch('/menu/items/:id', async (req: AuthedRequest, res, next) => {
         return res.status(404).json({ error: 'Menu category not found' });
       }
     }
+    if (data.code != null && data.code !== existing.code) {
+      const clash = await prisma.menuItem.findUnique({ where: { code: data.code } });
+      if (clash) {
+        return res.status(409).json({ error: `Item no. ${data.code} is already used by ${clash.name}` });
+      }
+    }
+    const code =
+      data.code != null
+        ? data.code
+        : data.code === null && existing.code == null
+          ? await nextMenuCode(data.categoryId || existing.categoryId)
+          : undefined;
 
     const item = await prisma.menuItem.update({
       where: { id: req.params.id },
       data: {
         ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
         ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(code !== undefined ? { code } : {}),
         ...(data.price !== undefined ? { price: data.price } : {}),
         ...(data.note !== undefined ? { note: data.note } : {}),
         ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
@@ -1504,6 +1548,75 @@ router.patch('/menu/items/:id', async (req: AuthedRequest, res, next) => {
         entity: 'menu_item',
         entityId: item.id,
         meta: { name: item.name, changes } as Prisma.InputJsonValue,
+      });
+      publishCafeEvent('menu.updated', { itemId: item.id });
+    }
+    res.json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put(
+  '/menu/items/:id/image',
+  requireMenuAccess('menu'),
+  express.raw({ type: 'image/*', limit: MENU_IMAGE_MAX_BYTES }),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        return res.status(400).json({ error: 'Send the image file as the request body' });
+      }
+      const mimeType = sniffImageType(body);
+      if (!mimeType || !MENU_IMAGE_TYPES.has(mimeType)) {
+        return res.status(415).json({ error: 'Use a JPEG, PNG or WebP image' });
+      }
+      const existing = await prisma.menuItem.findUnique({ where: { id: req.params.id } });
+      if (!existing) {
+        return res.status(404).json({ error: 'Menu item not found' });
+      }
+
+      const data = new Uint8Array(body);
+      const [, item] = await prisma.$transaction([
+        prisma.menuItemImage.upsert({
+          where: { menuItemId: existing.id },
+          create: { menuItemId: existing.id, mimeType, data },
+          update: { mimeType, data },
+        }),
+        prisma.menuItem.update({ where: { id: existing.id }, data: { imageUpdatedAt: new Date() } }),
+      ]);
+      await writeAudit({
+        actor: req.admin,
+        action: 'image_updated',
+        entity: 'menu_item',
+        entityId: item.id,
+        meta: { name: item.name, bytes: body.length },
+      });
+      publishCafeEvent('menu.updated', { itemId: item.id });
+      res.json({ item });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.delete('/menu/items/:id/image', requireMenuAccess('menu'), async (req: AuthedRequest, res, next) => {
+  try {
+    const existing = await prisma.menuItem.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Menu item not found' });
+    }
+    const [, item] = await prisma.$transaction([
+      prisma.menuItemImage.deleteMany({ where: { menuItemId: existing.id } }),
+      prisma.menuItem.update({ where: { id: existing.id }, data: { imageUpdatedAt: null } }),
+    ]);
+    if (existing.imageUpdatedAt) {
+      await writeAudit({
+        actor: req.admin,
+        action: 'image_removed',
+        entity: 'menu_item',
+        entityId: item.id,
+        meta: { name: item.name },
       });
       publishCafeEvent('menu.updated', { itemId: item.id });
     }

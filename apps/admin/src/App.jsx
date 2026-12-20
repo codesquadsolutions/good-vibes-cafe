@@ -15,8 +15,8 @@ import {
   Eye,
   FileSpreadsheet,
   History,
+  ImagePlus,
   LayoutDashboard,
-  LayoutGrid,
   LogOut,
   Menu,
   MessageCircle,
@@ -39,9 +39,9 @@ import {
 } from 'lucide-react';
 import { adminApi, getToken, setToken } from './lib/api';
 import { downloadTableQr, orderTableNumber } from './lib/tableQr';
+import { menuItemImageUrl, shrinkMenuImage } from './lib/menuImage';
 import BillingPanel from './BillingPanel';
 import EightySixPanel from './EightySixPanel';
-import FloorPanel from './FloorPanel';
 import GstPanel from './GstPanel';
 import HappyHourPanel from './HappyHourPanel';
 import InventoryPanel from './InventoryPanel';
@@ -58,7 +58,6 @@ const PROFILE_STORAGE_PREFIX = 'gv_admin_profile_';
 
 const ALL_ADMIN_MENUS = [
   'dashboard',
-  'floor',
   'billing',
   'today',
   'kitchen',
@@ -234,6 +233,7 @@ const EMPTY_MENU_CATEGORY_FORM = {
 const EMPTY_MENU_ITEM_FORM = {
   categoryId: '',
   name: '',
+  code: '',
   price: '',
   note: '',
   sortOrder: 0,
@@ -628,6 +628,10 @@ export default function App() {
   const [editingMenuItemId, setEditingMenuItemId] = useState(null);
   const [menuItemForm, setMenuItemForm] = useState(EMPTY_MENU_ITEM_FORM);
   const [savingMenuItem, setSavingMenuItem] = useState(false);
+  const [menuImageCurrentUrl, setMenuImageCurrentUrl] = useState('');
+  const [menuImageDraft, setMenuImageDraft] = useState(null);
+  const [menuImageRemoved, setMenuImageRemoved] = useState(false);
+  const [uploadingImageItemId, setUploadingImageItemId] = useState('');
   const [stockOptions, setStockOptions] = useState([]);
   const [historyItem, setHistoryItem] = useState(null);
   const [profileForm, setProfileForm] = useState({
@@ -1174,17 +1178,76 @@ export default function App() {
     }
   };
 
+  const clearMenuImageDraft = (currentUrl = '') => {
+    setMenuImageDraft((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+    setMenuImageRemoved(false);
+    setMenuImageCurrentUrl(currentUrl);
+  };
+
+  const handlePickMenuImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const blob = await shrinkMenuImage(file);
+      setMenuImageDraft((prev) => {
+        if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return { blob, previewUrl: URL.createObjectURL(blob) };
+      });
+      setMenuImageRemoved(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not read that image');
+    }
+  };
+
+  const handleRemoveMenuImage = () => {
+    clearMenuImageDraft(menuImageCurrentUrl);
+    if (menuImageCurrentUrl) setMenuImageRemoved(true);
+  };
+
+  const replaceMenuItemInState = (item) => {
+    setMenuCategories((prev) =>
+      prev.map((cat) => ({
+        ...cat,
+        items: (cat.items || []).map((row) => (row.id === item.id ? { ...row, ...item } : row)),
+      })),
+    );
+  };
+
+  const handleQuickMenuImage = async (item, e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingImageItemId(item.id);
+    setError('');
+    try {
+      const blob = await shrinkMenuImage(file);
+      const res = await adminApi.uploadMenuItemImage(item.id, blob);
+      replaceMenuItemInState(res.item);
+      if (editingMenuItemId === item.id) clearMenuImageDraft(menuItemImageUrl(res.item));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload photo');
+    } finally {
+      setUploadingImageItemId('');
+    }
+  };
+
   const resetMenuItemForm = () => {
     setEditingMenuItemId(null);
     setMenuItemForm({
       ...EMPTY_MENU_ITEM_FORM,
       categoryId: selectedMenuCategoryId || menuCategories[0]?.id || '',
     });
+    clearMenuImageDraft();
     setShowMenuItemForm(false);
   };
 
   const startCreateMenuItem = () => {
     setEditingMenuItemId(null);
+    clearMenuImageDraft();
     setMenuItemForm({
       ...EMPTY_MENU_ITEM_FORM,
       categoryId: selectedMenuCategoryId || menuCategories[0]?.id || '',
@@ -1196,9 +1259,11 @@ export default function App() {
 
   const startEditMenuItem = (item) => {
     setEditingMenuItemId(item.id);
+    clearMenuImageDraft(menuItemImageUrl(item));
     setMenuItemForm({
       categoryId: item.categoryId || selectedMenuCategoryId || '',
       name: item.name || '',
+      code: item.code == null ? '' : String(item.code),
       price: item.price === null || item.price === undefined ? '' : String(item.price),
       note: item.note || '',
       sortOrder: item.sortOrder ?? 0,
@@ -1234,9 +1299,11 @@ export default function App() {
     setError('');
     try {
       const priceRaw = String(menuItemForm.price).trim();
+      const codeRaw = String(menuItemForm.code ?? '').trim();
       const payload = {
         categoryId: menuItemForm.categoryId,
         name: menuItemForm.name.trim(),
+        code: codeRaw === '' ? null : Number(codeRaw),
         price: priceRaw === '' ? null : Number(priceRaw),
         note: menuItemForm.note.trim() || null,
         sortOrder: Number(menuItemForm.sortOrder) || 0,
@@ -1249,10 +1316,15 @@ export default function App() {
         stockItemId: menuItemForm.stockItemId || null,
         stockPerUnit: Number(menuItemForm.stockPerUnit) > 0 ? Number(menuItemForm.stockPerUnit) : 1,
       };
-      if (editingMenuItemId) {
-        await adminApi.updateMenuItem(editingMenuItemId, payload);
-      } else {
-        await adminApi.createMenuItem(payload);
+      const res = editingMenuItemId
+        ? await adminApi.updateMenuItem(editingMenuItemId, payload)
+        : await adminApi.createMenuItem(payload);
+      const savedId = res.item?.id || editingMenuItemId;
+      if (!editingMenuItemId && savedId) setEditingMenuItemId(savedId);
+      if (savedId && menuImageDraft?.blob) {
+        await adminApi.uploadMenuItemImage(savedId, menuImageDraft.blob);
+      } else if (savedId && menuImageRemoved) {
+        await adminApi.removeMenuItemImage(savedId);
       }
       if (payload.categoryId) setSelectedMenuCategoryId(payload.categoryId);
       resetMenuItemForm();
@@ -1433,11 +1505,17 @@ export default function App() {
     const items = selectedMenuCategory?.items || [];
     const q = menuSearch.trim().toLowerCase();
     if (!q) return items;
+    if (/^\d+$/.test(q)) {
+      return menuCategories
+        .flatMap((cat) => cat.items || [])
+        .filter((item) => item.code != null && String(item.code).startsWith(q))
+        .sort((a, b) => a.code - b.code);
+    }
     return items.filter((item) => {
       const hay = `${item.name || ''} ${item.note || ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [selectedMenuCategory, menuSearch]);
+  }, [selectedMenuCategory, menuCategories, menuSearch]);
 
   const greeting = useMemo(() => greetingForHour(new Date().getHours()), []);
   const firstName = useMemo(() => {
@@ -1460,7 +1538,7 @@ export default function App() {
 
   if (checkingAuth) {
     return (
-      <div className="app-atmosphere login-shell" style={{ color: '#fff8f2' }}>
+      <div className="app-atmosphere login-shell" style={{ color: 'var(--wine-deep)' }}>
         <RoomBackdrop />
         Loading Good Vibes Admin...
       </div>
@@ -1602,26 +1680,11 @@ export default function App() {
                   <span className="dock-link-label">Dashboard</span>
                 </button>
               )}
-              {canAccessMenu(admin, 'floor') && (
-                <button
-                  type="button"
-                  className={`dock-link ${tab === 'floor' ? 'active' : ''}`}
-                  style={{ '--i': 1 }}
-                  data-dock
-                  data-tip="Floor"
-                  aria-label="Floor"
-                  aria-current={tab === 'floor' ? 'page' : undefined}
-                  onClick={() => goTab('floor')}
-                >
-                  <LayoutGrid size={18} />
-                  <span className="dock-link-label">Floor</span>
-                </button>
-              )}
               {canAccessMenu(admin, 'billing') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'billing' ? 'active' : ''}`}
-                  style={{ '--i': 2 }}
+                  style={{ '--i': 1 }}
                   data-dock
                   data-tip="Billing"
                   aria-label="Billing"
@@ -1686,13 +1749,13 @@ export default function App() {
                   className={`dock-link ${tab === 'eightysix' ? 'active' : ''}`}
                   style={{ '--i': 6 }}
                   data-dock
-                  data-tip="86 Board"
-                  aria-label="86 Board"
+                  data-tip="Out of Stock"
+                  aria-label="Out of Stock"
                   aria-current={tab === 'eightysix' ? 'page' : undefined}
                   onClick={() => goTab('eightysix')}
                 >
                   <Ban size={18} />
-                  <span className="dock-link-label">86 Board</span>
+                  <span className="dock-link-label">Out of Stock</span>
                 </button>
               )}
               {canAccessMenu(admin, 'bookings') && (
@@ -1906,16 +1969,6 @@ export default function App() {
         <main className="stage">
           {error && <div className="error-box">{error}</div>}
 
-          {tab === 'floor' && canAccessMenu(admin, 'floor') && (
-            <FloorPanel
-              onError={(message) => setError(message)}
-              onOpenBilling={(session) => {
-                setSettleSessionId(session?.id || null);
-                goTab('billing');
-              }}
-            />
-          )}
-
           {tab === 'billing' && canAccessMenu(admin, 'billing') && (
             <BillingPanel
               settleSessionId={settleSessionId}
@@ -2017,9 +2070,9 @@ export default function App() {
                       <button
                         type="button"
                         className="btn btn-light"
-                        onClick={() => goTab('floor')}
+                        onClick={() => goTab('billing')}
                       >
-                        Open floor <ArrowUpRight size={15} />
+                        Open tables <ArrowUpRight size={15} />
                       </button>
                       <button
                         type="button"
@@ -2172,7 +2225,7 @@ export default function App() {
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 0 }}
-                  onClick={() => goTab('floor')}
+                  onClick={() => goTab('billing')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">
@@ -2239,7 +2292,7 @@ export default function App() {
                   type="button"
                   className="floor-kpi"
                   style={{ '--i': 3 }}
-                  onClick={() => goTab('floor')}
+                  onClick={() => goTab('billing')}
                 >
                   <div className="floor-kpi-top">
                     <span className="floor-kpi-icon">
@@ -3416,6 +3469,48 @@ export default function App() {
                   </div>
                   <form onSubmit={handleSaveMenuItem} className="form-stack">
                     <div className="field-grid">
+                      <div className="field field-span-2">
+                        <span>Photo</span>
+                        {(() => {
+                          const previewUrl =
+                            menuImageDraft?.previewUrl || (menuImageRemoved ? '' : menuImageCurrentUrl);
+                          return (
+                            <div className="menu-photo-field">
+                              <div className="menu-photo-preview">
+                                {previewUrl ? (
+                                  <img src={previewUrl} alt="" />
+                                ) : (
+                                  <ImagePlus size={22} aria-hidden="true" />
+                                )}
+                              </div>
+                              <div className="menu-photo-actions">
+                                <label className="btn btn-outline">
+                                  <Camera size={15} />
+                                  {previewUrl ? 'Change photo' : 'Upload photo'}
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    className="sr-only"
+                                    onChange={handlePickMenuImage}
+                                  />
+                                </label>
+                                {previewUrl ? (
+                                  <button type="button" className="btn btn-ghost" onClick={handleRemoveMenuImage}>
+                                    Remove
+                                  </button>
+                                ) : null}
+                                <small>
+                                  {menuImageDraft
+                                    ? 'New photo, saved when you save the item.'
+                                    : menuImageRemoved
+                                      ? 'Photo will be removed when you save.'
+                                      : 'JPEG, PNG or WebP. Large photos are resized automatically.'}
+                                </small>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
                       <label className="field field-span-2">
                         <span>Category</span>
                         <select
@@ -3432,7 +3527,20 @@ export default function App() {
                           ))}
                         </select>
                       </label>
-                      <label className="field field-span-2">
+                      <label className="field">
+                        <span>Item no.</span>
+                        <input
+                          className="input"
+                          type="number"
+                          min="1"
+                          max="99999"
+                          inputMode="numeric"
+                          placeholder="Auto"
+                          value={menuItemForm.code}
+                          onChange={(e) => updateMenuItemField('code', e.target.value)}
+                        />
+                      </label>
+                      <label className="field">
                         <span>Name</span>
                         <input
                           className="input"
@@ -3664,7 +3772,7 @@ export default function App() {
                         <input
                           type="search"
                           className="input"
-                          placeholder="Search items…"
+                          placeholder="Search name or item no.…"
                           aria-label="Search menu items"
                           value={menuSearch}
                           onChange={(e) => setMenuSearch(e.target.value)}
@@ -3681,11 +3789,34 @@ export default function App() {
                         ) : (
                           filteredMenuItems.map((item) => {
                             const isAvailable = item.available !== false;
+                            const imageUrl = menuItemImageUrl(item);
+                            const isUploading = uploadingImageItemId === item.id;
                             return (
                             <div className={`table-row${isAvailable ? '' : ' is-unavailable'}`} key={item.id}>
                               <div className="table-row-main">
+                                <label
+                                  className={`menu-row-thumb${imageUrl ? ' has-image' : ''}${isUploading ? ' is-busy' : ''}`}
+                                  title={imageUrl ? 'Change photo' : 'Upload photo'}
+                                >
+                                  {imageUrl ? (
+                                    <img src={imageUrl} alt="" loading="lazy" />
+                                  ) : (
+                                    <ImagePlus size={18} aria-hidden="true" />
+                                  )}
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    className="sr-only"
+                                    disabled={isUploading}
+                                    aria-label={`${imageUrl ? 'Change' : 'Upload'} photo for ${item.name}`}
+                                    onChange={(e) => handleQuickMenuImage(item, e)}
+                                  />
+                                </label>
                                 <div className="table-row-primary">
-                                  <strong className="serif">{item.name}</strong>
+                                  <strong className="serif">
+                                    {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
+                                    {item.name}
+                                  </strong>
                                   <div className="table-row-meta">
                                     <span>{formatMenuPrice(item.price)}</span>
                                     {item.note ? <span>{item.note}</span> : null}
@@ -3725,7 +3856,7 @@ export default function App() {
                                         ? `Mark ${item.name} unavailable`
                                         : `Mark ${item.name} available`
                                     }
-                                    title={isAvailable ? 'Available — tap to 86' : 'Unavailable — tap to restore'}
+                                    title={isAvailable ? 'Available — tap to mark out of stock' : 'Unavailable — tap to restore'}
                                     onClick={() => handleToggleMenuItemAvailable(item)}
                                   >
                                     <span className="avail-switch-track" aria-hidden="true">

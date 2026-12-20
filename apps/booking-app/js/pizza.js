@@ -4,8 +4,8 @@
    adding a topping reveals the next pieces and removing hides the last.
 ------------------------------------------------------------------- */
 (function () {
-  const PER_COUNT = { mozzarella: 40, zucchini: 8, mushroom: 8, olives: 10, basil: 6, peppers: 10, onion: 8, tomato: 8 };
-  const DRAW_ORDER = ['mozzarella', 'tomato', 'zucchini', 'mushroom', 'onion', 'peppers', 'olives', 'basil'];
+  const PER_COUNT = { mozzarella: 40, zucchini: 8, mushroom: 8, olives: 10, basil: 6, peppers: 10, onion: 8, tomato: 8, paneer: 8, babycorn: 7, corn: 14, jalapeno: 9 };
+  const DRAW_ORDER = ['mozzarella', 'tomato', 'zucchini', 'paneer', 'mushroom', 'onion', 'babycorn', 'peppers', 'corn', 'jalapeno', 'olives', 'basil'];
   const MAX = 3;
 
   function rng(seed) {
@@ -51,11 +51,15 @@
     mozzarella: p => `<rect x="-8" y="-1.6" width="16" height="3.2" rx="1.6" fill="${p.v > 0.5 ? '#fff7e2' : '#f4e7c3'}" stroke="rgba(150,110,40,.25)" stroke-width=".5"/>`,
     zucchini: () => `<circle r="12" fill="#2f6b2a" stroke="#1f4d1c" stroke-width="1"/><circle r="10" fill="#e3ecb0"/><circle r="6.5" fill="#d2df93" opacity=".8"/><circle cx="-3" cy="-2.5" r="1.1" fill="#b9c873"/><circle cx="3" cy="-2" r="1.1" fill="#b9c873"/><circle cx="0" cy="3.4" r="1.1" fill="#b9c873"/>`,
     mushroom: () => `<path d="M-12 3 C-13 -10 13 -10 12 3 L5.5 3 L5.5 11 C5.5 12.5 -5.5 12.5 -5.5 11 L-5.5 3 Z" fill="#f1e8d7" stroke="#c9b995" stroke-width="1.2"/><path d="M-9 -1 C-6 -6 6 -6 9 -1" fill="none" stroke="#d9cbae" stroke-width="1.2"/>`,
-    olives: () => `<circle r="6.4" fill="none" stroke="#1f1f27" stroke-width="4.6"/><circle r="9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1"/>`,
+    olives: () => `<circle r="6.4" fill="none" stroke="#3a3343" stroke-width="4.6"/><path d="M-6.4 -1.5 A6.4 6.4 0 0 1 -1.5 -6.4" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.3" stroke-linecap="round"/><circle r="9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1"/>`,
     basil: () => `<path d="M0 -15 C11 -10 13 7 0 15 C-13 7 -11 -10 0 -15 Z" fill="#3f9140" stroke="#2c6b2e" stroke-width="1"/><path d="M0 -12 L0 14" stroke="#7ac26d" stroke-width="1.3"/><path d="M0 -3 L6 -8 M0 3 L-6 -2 M0 -3 L-6 -8 M0 3 L6 -2" stroke="#6bb25f" stroke-width=".9" fill="none"/>`,
     peppers: () => `<path d="M-13 3 Q0 -12 13 3" fill="none" stroke="#4e9b36" stroke-width="5.4" stroke-linecap="round"/><path d="M-13 3 Q0 -12 13 3" fill="none" stroke="#86cf63" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>`,
     onion: () => `<circle r="11" fill="none" stroke="#b64c8e" stroke-width="3.2" opacity=".95"/><circle r="6.2" fill="none" stroke="#e4a5cf" stroke-width="2"/><circle r="11" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="1" transform="scale(.8)"/>`,
-    tomato: () => `<circle r="11.5" fill="#d93a25" stroke="#f0694b" stroke-width="2"/><path d="M-5 -1 Q0 -6 5 -1 Q0 4 -5 -1Z" fill="#f48a6e" opacity=".55"/><circle cx="-4" cy="5" r="1.5" fill="#f7c9a8"/><circle cx="5" cy="4" r="1.3" fill="#f7c9a8"/>`
+    tomato: () => `<circle r="11.5" fill="#d93a25" stroke="#f0694b" stroke-width="2"/><path d="M-5 -1 Q0 -6 5 -1 Q0 4 -5 -1Z" fill="#f48a6e" opacity=".55"/><circle cx="-4" cy="5" r="1.5" fill="#f7c9a8"/><circle cx="5" cy="4" r="1.3" fill="#f7c9a8"/>`,
+    corn: () => `<path d="M-4.2 -4.6 Q0 -7 4.2 -4.6 L3.5 4.2 Q0 6.4 -3.5 4.2 Z" fill="#f9cf3f" stroke="#c98a0c" stroke-width="1"/><ellipse cx="-1.3" cy="-2" rx="1.2" ry="2" fill="#fff3b0" opacity=".85"/>`,
+    babycorn: () => `<ellipse rx="13" ry="5.2" fill="#f0d474" stroke="#b8902a" stroke-width="1"/>${[-9, -5.4, -1.8, 1.8, 5.4, 9].map(x => `<circle cx="${x}" cy="-1.9" r="1.3" fill="#e2bb4a"/><circle cx="${x}" cy="1.9" r="1.3" fill="#e2bb4a"/>`).join('')}`,
+    paneer: () => `<rect x="-8" y="-8" width="16" height="16" rx="3" fill="#fbf6ea" stroke="#d6c7a4" stroke-width="1"/><path d="M-6 -1 L1 -7 M-6 6 L6 -5 M0 7 L7 1" stroke="#b9742f" stroke-width="1.7" stroke-linecap="round" opacity=".6"/>`,
+    jalapeno: () => `<circle r="9" fill="#4f9f2c" stroke="#2f6e17" stroke-width="1.6"/><circle r="6" fill="#cfe7a2"/><ellipse cx="0" cy="-2.6" rx="1.2" ry="1.7" fill="#fffbe6"/><ellipse cx="2.3" cy="1.4" rx="1.2" ry="1.7" fill="#fffbe6" transform="rotate(120 2.3 1.4)"/><ellipse cx="-2.3" cy="1.4" rx="1.2" ry="1.7" fill="#fffbe6" transform="rotate(240 -2.3 1.4)"/>`
   };
 
   function spiral() {
@@ -165,6 +169,15 @@
       inner = `<g transform="scale(1.2)">${SHAPES.onion({})}</g>`;
     } else if (id === 'basil') {
       inner = `<g transform="rotate(-25) scale(1.05)">${SHAPES.basil({})}</g>`;
+    } else if (id === 'corn') {
+      inner = [[-6, -6, -15], [5, -7, 20], [0, 1, 0], [-7, 7, 10], [7, 6, -20]]
+        .map(([x, y, r]) => `<g transform="translate(${x} ${y}) rotate(${r}) scale(.95)">${SHAPES.corn({})}</g>`).join('');
+    } else if (id === 'babycorn') {
+      inner = `<g transform="translate(-1 -5) rotate(-30) scale(1.05)">${SHAPES.babycorn({})}</g><g transform="translate(3 6) rotate(-30) scale(.9)">${SHAPES.babycorn({})}</g>`;
+    } else if (id === 'paneer') {
+      inner = `<g transform="translate(-5 -4) rotate(-10) scale(.85)">${SHAPES.paneer({})}</g><g transform="translate(6 6) rotate(15) scale(.75)">${SHAPES.paneer({})}</g>`;
+    } else if (id === 'jalapeno') {
+      inner = `<g transform="translate(-5 -4) scale(1.05)">${SHAPES.jalapeno({})}</g><g transform="translate(6 6) scale(.9)">${SHAPES.jalapeno({})}</g>`;
     } else {
       inner = `<g transform="scale(1.2)">${SHAPES[id]({})}</g>`;
     }
