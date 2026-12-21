@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Ban, CircleDollarSign, Pencil, Printer, ShoppingBag } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useLiveRefresh } from './lib/realtime';
-import { printKitchenTicket, printSettledBill } from './lib/printReceipt';
+import { printKitchenTicket, printOrderBill, printSettledBill } from './lib/printReceipt';
 
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -55,6 +55,7 @@ export default function OrdersPanel({ onError, onSettleSession }) {
   const [todayOnly, setTodayOnly] = useState(true);
   const [loading, setLoading] = useState(true);
   const [selectedKey, setSelectedKey] = useState(null);
+  const [shop, setShop] = useState(null);
 
   const load = async ({ silent } = {}) => {
     try {
@@ -224,6 +225,27 @@ export default function OrdersPanel({ onError, onSettleSession }) {
     }
   };
 
+  const printFoodOrderBill = async (order) => {
+    if (order.sessionId) {
+      await printSessionBill({ id: order.sessionId });
+      return;
+    }
+    try {
+      let shopInfo = shop;
+      if (!shopInfo) {
+        const res = await adminApi.billingShop();
+        shopInfo = res.shop || null;
+        setShop(shopInfo);
+      }
+      printOrderBill(order, shopInfo);
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not print bill');
+    }
+  };
+
+  const printRowBill = (row) =>
+    row.kind === 'session' ? printSessionBill(row.session) : printFoodOrderBill(row.order);
+
   if (selected) {
     const isSession = selected.kind === 'session';
     const title = isSession
@@ -326,10 +348,17 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => printKitchenTicket(selected.order)}
+                  onClick={() => printFoodOrderBill(selected.order)}
                 >
                   <Printer size={15} />
-                  Print
+                  Print bill
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => printKitchenTicket(selected.order)}
+                >
+                  Kitchen ticket
                 </button>
                 {selected.order.status === 'sent' || selected.order.status === 'preparing' ? (
                   <button
@@ -564,6 +593,15 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                     <strong className="orders-list-amount">{money(row.total)}</strong>
                     <button
                       type="button"
+                      className="btn btn-ghost btn-icon orders-print-btn"
+                      title="Print bill"
+                      aria-label="Print bill"
+                      onClick={() => printRowBill(row)}
+                    >
+                      <Printer size={15} />
+                    </button>
+                    <button
+                      type="button"
                       className="btn btn-outline orders-edit-btn"
                       onClick={() => setSelectedKey(row.key)}
                     >
@@ -585,6 +623,15 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                   </div>
                   <span className={`status-pill ${order.status}`}>{order.status}</span>
                   <strong className="orders-list-amount">{money(order.total)}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon orders-print-btn"
+                    title="Print bill"
+                    aria-label="Print bill"
+                    onClick={() => printRowBill(row)}
+                  >
+                    <Printer size={15} />
+                  </button>
                   <button
                     type="button"
                     className="btn btn-outline orders-edit-btn"

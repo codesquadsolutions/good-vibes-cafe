@@ -4335,7 +4335,7 @@ button.kpi-chip:active {
 
 .orders-list-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
   align-items: center;
   gap: 0.65rem 0.85rem;
   padding: 0.75rem 0.9rem;
@@ -4377,6 +4377,11 @@ button.kpi-chip:active {
   min-height: 34px;
   padding: 0 0.75rem;
   font-size: 0.8rem;
+}
+
+.orders-print-btn {
+  width: 34px;
+  height: 34px;
 }
 
 .orders-back-btn {
@@ -5175,15 +5180,16 @@ button.kpi-chip:active {
   }
 
   .orders-list-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
-      'main status'
-      'amount edit';
+      'main main status'
+      'amount print edit';
   }
 
   .orders-list-main { grid-area: main; }
   .orders-list-row .status-pill { grid-area: status; justify-self: end; }
   .orders-list-amount { grid-area: amount; }
+  .orders-print-btn { grid-area: print; justify-self: end; }
   .orders-edit-btn { grid-area: edit; justify-self: end; }
 
   .order-detail-summary {
@@ -6199,66 +6205,6 @@ button.kpi-chip:active {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-}
-
-.billing-upi-modal {
-  max-width: 380px;
-}
-
-.billing-upi-body {
-  display: grid;
-  gap: 0.75rem;
-  justify-items: center;
-  padding: 0 1rem 0.5rem;
-  text-align: center;
-}
-
-.billing-upi-amount {
-  font-size: 1.55rem;
-  font-weight: 700;
-  color: var(--wine-deep);
-}
-
-.billing-upi-qr {
-  width: min(240px, 70vw);
-  height: auto;
-  border-radius: 12px;
-  background: #000;
-  box-shadow: 0 8px 28px rgba(20, 10, 12, 0.18);
-}
-
-.billing-upi-id-row {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  width: 100%;
-  justify-content: center;
-}
-
-.billing-upi-id-row code {
-  font-size: 0.92rem;
-  padding: 0.4rem 0.65rem;
-  border-radius: 8px;
-  background: rgba(92, 31, 40, 0.06);
-  color: var(--wine-deep);
-}
-
-.billing-upi-copied {
-  margin: 0;
-  font-size: 0.82rem;
-  color: #1d5c38;
-}
-
-.billing-upi-body .field {
-  width: 100%;
-  text-align: left;
-}
-
-.billing-upi-actions {
-  display: grid;
-  grid-template-columns: 1fr 1.4fr;
-  gap: 0.55rem;
-  padding: 0.85rem 1rem 1rem;
 }
 
 .today-filters {

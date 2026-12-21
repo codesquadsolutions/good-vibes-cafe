@@ -296,28 +296,19 @@ router.get('/open-tabs', async (_req, res, next) => {
 });
 
 /** Live floor map: active tables + open dine-in sessions by orderNumber. */
+/** Billing floor shows T1…T{n} by QR table number, independent of the booking spaces' table records. */
+const FLOOR_TABLE_COUNT = 15;
+
 router.get('/floor', async (_req, res, next) => {
   try {
-    const [tables, sessions] = await Promise.all([
-      prisma.cafeTable.findMany({
-        where: { active: true },
-        include: { space: true },
-        orderBy: [
-          { space: { sortOrder: 'asc' } },
-          { sortOrder: 'asc' },
-          { orderNumber: 'asc' },
-          { label: 'asc' },
-        ],
-      }),
-      prisma.tableSession.findMany({
-        where: {
-          status: { in: ACTIVE_SESSION_STATUSES },
-          saleKind: SaleKind.DINE_IN,
-          tableNumber: { not: null },
-        },
-        include: billingSessionInclude,
-      }),
-    ]);
+    const sessions = await prisma.tableSession.findMany({
+      where: {
+        status: { in: ACTIVE_SESSION_STATUSES },
+        saleKind: SaleKind.DINE_IN,
+        tableNumber: { not: null },
+      },
+      include: billingSessionInclude,
+    });
     const calls = await prisma.waiterCall.findMany({
       where: { status: 'PENDING' },
       select: { tableNumber: true, createdAt: true },
@@ -330,26 +321,31 @@ router.get('/floor', async (_req, res, next) => {
         .map((s) => [s.tableNumber as number, s]),
     );
 
+    // Open tabs on numbers above the fixed range stay visible so they can still be billed.
+    const numbers = new Set(Array.from({ length: FLOOR_TABLE_COUNT }, (_, i) => i + 1));
+    for (const n of byTable.keys()) numbers.add(n);
+
     res.json({
-      tables: tables.map((t) => {
-        const session =
-          t.orderNumber != null ? byTable.get(t.orderNumber) || null : null;
-        return {
-          id: t.id,
-          label: t.label,
-          orderNumber: t.orderNumber,
-          seats: t.seats,
-          spaceId: t.spaceId,
-          space: t.space?.name ?? null,
-          status: session
-            ? session.status === TableSessionStatus.BILL_REQUESTED
-              ? 'bill_requested'
-              : 'occupied'
-            : 'free',
-          session: session ? serializeTableSession(session) : null,
-          waiterCallAt: t.orderNumber != null ? callByTable.get(t.orderNumber) ?? null : null,
-        };
-      }),
+      tables: [...numbers]
+        .sort((a, b) => a - b)
+        .map((n) => {
+          const session = byTable.get(n) || null;
+          return {
+            id: `table-${n}`,
+            label: `T${n}`,
+            orderNumber: n,
+            seats: null,
+            spaceId: null,
+            space: null,
+            status: session
+              ? session.status === TableSessionStatus.BILL_REQUESTED
+                ? 'bill_requested'
+                : 'occupied'
+              : 'free',
+            session: session ? serializeTableSession(session) : null,
+            waiterCallAt: callByTable.get(n) ?? null,
+          };
+        }),
     });
   } catch (err) {
     next(err);
@@ -364,28 +360,30 @@ router.post('/open-tab', async (req, res, next) => {
       ? await prisma.cafeTable.findFirst({
           where: { id: data.tableId, active: true },
         })
-      : await prisma.cafeTable.findFirst({
-          where: { active: true, orderNumber: data.tableNumber! },
-        });
+      : null;
 
-    if (!table) {
+    if (data.tableId && !table) {
       return res.status(404).json({ error: 'Table not found or inactive' });
     }
 
     const session = await prisma.$transaction(async (tx) => {
-      let tableNumber = table.orderNumber;
-      if (tableNumber == null) {
-        tableNumber = await nextFreeOrderNumber(tx);
-        await tx.cafeTable.update({
-          where: { id: table.id },
-          data: { orderNumber: tableNumber },
-        });
+      let tableNumber = data.tableNumber!;
+      if (table) {
+        if (table.orderNumber != null) {
+          tableNumber = table.orderNumber;
+        } else {
+          tableNumber = await nextFreeOrderNumber(tx);
+          await tx.cafeTable.update({
+            where: { id: table.id },
+            data: { orderNumber: tableNumber },
+          });
+        }
       }
 
       const coverCount =
         data.coverCount != null && data.coverCount > 0
           ? data.coverCount
-          : table.seats || 1;
+          : table?.seats || 1;
 
       const opened = await ensureDineSession(tx, {
         tableNumber,

@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banknote, Copy, IndianRupee, Search, ShoppingBag, Trash2, X } from 'lucide-react';
+import { Banknote, IndianRupee, Search, ShoppingBag, Trash2 } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useCafeEvents, useLiveRefresh } from './lib/realtime';
 import { printSettledBill } from './lib/printReceipt';
 
 const DEFAULT_UPI_ID = '9916087397-3@ybl';
-const DEFAULT_UPI_QR = '/upi-qr.jpeg';
 
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -65,9 +64,6 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [tipCustom, setTipCustom] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [upiRef, setUpiRef] = useState('');
-  const [showUpiPay, setShowUpiPay] = useState(false);
-  const [copiedUpi, setCopiedUpi] = useState(false);
   const [busy, setBusy] = useState(false);
   /** null until loaded; whether the QR order app accepts new orders. */
   const [qrOrdering, setQrOrdering] = useState(null);
@@ -76,7 +72,6 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const setNotice = (text) => setNoticeState(text ? { text, id: Date.now() } : null);
 
   const upiId = shop?.upiId || DEFAULT_UPI_ID;
-  const upiQrUrl = shop?.upiQrUrl || DEFAULT_UPI_QR;
 
   const load = async () => {
     try {
@@ -339,7 +334,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
       let tabId = selectedTabId;
       if (!tabId) {
         const opened = await adminApi.billingOpenTab({
-          tableId: pendingTable.id,
+          tableNumber: pendingTable.orderNumber,
           customerName: customerName.trim() || null,
           customerPhone: customerPhone.trim() || null,
         });
@@ -435,32 +430,15 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setTipCustom(false);
     setCustomerName('');
     setCustomerPhone('');
-    setUpiRef('');
     setSelectedTabId('');
     setPendingTableId('');
     setMergeIntoId('');
-    setShowUpiPay(false);
-    setCopiedUpi(false);
     setNotice('');
-  };
-
-  const copyUpiId = async () => {
-    try {
-      await navigator.clipboard.writeText(upiId);
-      setCopiedUpi(true);
-      setTimeout(() => setCopiedUpi(false), 1600);
-    } catch {
-      onError?.('Could not copy UPI ID');
-    }
   };
 
   const checkout = async (paymentMethod) => {
     if (!activeLines.length) {
       onError?.('Add items or pick an open tab first');
-      return;
-    }
-    if (paymentMethod === 'upi' && !showUpiPay) {
-      setShowUpiPay(true);
       return;
     }
     setBusy(true);
@@ -474,7 +452,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           discountPercent,
           tipAmount,
           paymentMethod,
-          paymentReference: paymentMethod === 'upi' ? upiRef.trim() || upiId : null,
+          paymentReference: paymentMethod === 'upi' ? upiId : null,
           items: cart.map((l) => ({
             menuItemId: l.menuItemId,
             name: l.name,
@@ -493,7 +471,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           discountPercent,
           tipAmount,
           paymentMethod,
-          paymentReference: paymentMethod === 'upi' ? upiRef.trim() || upiId : null,
+          paymentReference: paymentMethod === 'upi' ? upiId : null,
           customerName: customerName.trim() || null,
           customerPhone: customerPhone.trim() || null,
         });
@@ -955,91 +933,6 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           </div>
         </aside>
       </div>
-
-      {showUpiPay && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              className="order-modal-scrim"
-              role="presentation"
-              onClick={() => !busy && setShowUpiPay(false)}
-            >
-              <div
-                className="order-modal billing-upi-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label="UPI payment"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <header className="order-modal-head">
-                  <div>
-                    <h3>Scan &amp; pay</h3>
-                    <p>PhonePe · THE CAFE GOOD VIBES</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon"
-                    onClick={() => setShowUpiPay(false)}
-                    disabled={busy}
-                    aria-label="Close"
-                  >
-                    <X size={18} />
-                  </button>
-                </header>
-
-                <div className="billing-upi-body">
-                  <div className="billing-upi-amount">{money(preview.payable)}</div>
-                  <img
-                    className="billing-upi-qr"
-                    src={upiQrUrl}
-                    alt="PhonePe UPI QR for The Cafe Good Vibes"
-                  />
-                  <div className="billing-upi-id-row">
-                    <code>{upiId}</code>
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-icon"
-                      onClick={copyUpiId}
-                      title="Copy UPI ID"
-                      aria-label="Copy UPI ID"
-                    >
-                      <Copy size={15} />
-                    </button>
-                  </div>
-                  {copiedUpi ? <p className="billing-upi-copied">UPI ID copied</p> : null}
-                  <label className="field">
-                    <span>Payment reference (optional)</span>
-                    <input
-                      className="input"
-                      value={upiRef}
-                      onChange={(e) => setUpiRef(e.target.value)}
-                      placeholder="Txn note from PhonePe"
-                    />
-                  </label>
-                </div>
-
-                <footer className="billing-upi-actions">
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    disabled={busy}
-                    onClick={() => setShowUpiPay(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-dark"
-                    disabled={busy}
-                    onClick={() => checkout('upi')}
-                  >
-                    {busy ? 'Saving…' : 'Payment received'}
-                  </button>
-                </footer>
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
     </section>
   );
 }

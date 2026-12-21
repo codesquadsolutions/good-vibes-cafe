@@ -131,31 +131,34 @@ export const thermalCss = `
     padding: 0;
     background: #fff;
     color: #000;
-    font: 12px/1.35 Georgia, "Times New Roman", serif;
+    font: 700 12px/1.4 Arial, "Helvetica Neue", Helvetica, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
+  .ticket, .ticket * { font-weight: 700; color: #000; }
   .ticket { width: 80mm; padding: 4mm; }
   .center { text-align: center; }
-  .shop { font-size: 16px; font-weight: 700; }
+  .shop { font-size: 17px; font-weight: 800; letter-spacing: 0.3px; }
   .tag { font-size: 11px; margin-top: 2px; }
   .meta { font-size: 11px; margin-top: 2px; }
-  .doc-title { font-size: 12px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+  .doc-title { font-size: 13px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; }
   .line {
     border: none;
     border-top: 1px dashed #000;
     margin: 8px 0;
   }
   .info { font-size: 11px; }
-  .sub { font-size: 10px; opacity: 0.7; }
+  .sub { font-size: 10px; }
   table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  th { text-align: left; font-weight: 600; padding-bottom: 4px; }
+  th { text-align: left; padding-bottom: 4px; border-bottom: 1px solid #000; }
   th.qty, td.qty { width: 28px; text-align: center; }
   th.rate, td.rate { width: 52px; text-align: right; }
   th.amt, td.amt { width: 60px; text-align: right; }
   td { padding: 3px 0; vertical-align: top; }
   .row { display: flex; justify-content: space-between; font-size: 11px; margin: 2px 0; }
-  .total { font-size: 13px; font-weight: 700; margin-top: 4px; }
-  .grand { font-size: 15px; font-weight: 700; margin: 4px 0; }
-  .words { font-size: 10px; font-style: italic; margin-top: 4px; }
+  .total { font-size: 13px; margin-top: 4px; }
+  .grand { font-size: 16px; font-weight: 800; margin: 4px 0; }
+  .words { font-size: 10px; margin-top: 4px; }
   .note { text-align: center; font-size: 10px; margin-top: 6px; }
   .thanks { text-align: center; font-size: 10px; margin-top: 12px; }
   .reorder { text-align: center; font-size: 11px; margin-top: 6px; }
@@ -289,9 +292,10 @@ export function printSettledBill(bill) {
   const address = shop.address || DEFAULT_SHOP_ADDRESS;
   const isPreview = Boolean(bill.preview);
   const typeLabel =
-    bill.saleKind === 'takeaway' || bill.saleKind === 'TAKEAWAY'
+    bill.typeLabel ||
+    (bill.saleKind === 'takeaway' || bill.saleKind === 'TAKEAWAY'
       ? 'Takeaway'
-      : `Dine-in${bill.tableNumber != null ? ` · Table ${bill.tableNumber}` : ''}`;
+      : `Dine-in${bill.tableNumber != null ? ` · Table ${bill.tableNumber}` : ''}`);
 
   const lines = bill.lines || [];
   const totalQty = lines.reduce((sum, line) => sum + Number(line.quantity || 0), 0);
@@ -362,9 +366,11 @@ export function printSettledBill(bill) {
 
   const billRef = bill.billNo
     ? `<div class="info">Bill No: ${esc(bill.billNo)}</div>`
-    : bill.code
-      ? `<div class="info">Tab: ${esc(bill.code)}</div>`
-      : '';
+    : bill.orderNo
+      ? `<div class="info">Order No: #${esc(bill.orderNo)}</div>`
+      : bill.code
+        ? `<div class="info">Tab: ${esc(bill.code)}</div>`
+        : '';
 
   const html = `<!DOCTYPE html>
 <html>
@@ -414,7 +420,7 @@ export function printSettledBill(bill) {
     <div class="words">${esc(rupeesInWords(payable))}</div>
     ${paidHtml}
     ${allInclusive ? '<div class="note">Menu prices are inclusive of GST</div>' : ''}
-    ${isPreview ? '<div class="note">Please pay at the counter</div>' : ''}
+    ${isPreview && bill.payNote !== false ? '<div class="note">Please pay at the counter</div>' : ''}
     <div class="thanks">Thank you · Visit again</div>
     <div class="reorder">Order again at<br /><strong>order.cafegoodvibes.in</strong></div>
     <div class="reorder">Follow us on Instagram<br /><strong>@cafegoodvibes</strong></div>
@@ -431,6 +437,39 @@ export function printSettledBill(bill) {
 </html>`;
 
   return printThermalHtml(html);
+}
+
+/** GST bill layout for a standalone pickup / delivery order (no table tab, payment state unknown). */
+export function printOrderBill(order, shop) {
+  const typeLabel =
+    order.mode === 'delivery'
+      ? 'Delivery'
+      : order.mode === 'pickup'
+        ? 'Pickup'
+        : order.tableNumber
+          ? `Dine-in · Table ${order.tableNumber}`
+          : 'Dine-in';
+
+  return printSettledBill({
+    preview: true,
+    payNote: false,
+    orderNo: order.number,
+    typeLabel,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    paidAt: order.createdAt,
+    payableTotal: order.total,
+    shop: shop || undefined,
+    lines: (order.items || []).map((item) => ({
+      name: item.name,
+      description: item.description,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      lineTotal: item.lineTotal,
+      gstRate: item.gstRate,
+      priceIncludesGst: item.priceIncludesGst,
+    })),
+  });
 }
 
 export function printKitchenTicket(order) {
