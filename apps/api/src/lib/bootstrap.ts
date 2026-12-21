@@ -459,7 +459,7 @@ export async function ensureDefaultData() {
               sortOrder: index + 1,
               active: true,
               gstRate: 5,
-              priceIncludesGst: true,
+              priceIncludesGst: false,
             })),
           },
         },
@@ -493,12 +493,26 @@ export async function ensureDefaultData() {
           sortOrder: added.sortOrder,
           active: true,
           gstRate: 5,
-          priceIncludesGst: true,
+          priceIncludesGst: false,
         },
       });
       console.log(`Added ${added.name} to the menu`);
     }
     await writeAudit({ action: 'menu.seed_add', entity: 'menu_item', entityId: catalogKey });
+  }
+
+  // Menu prices are pre-GST; 5% is added on the bill. Runs once so admins can still mark items inclusive.
+  const gstOnTopDone = await prisma.auditLog.findFirst({
+    where: { action: 'menu.gst_on_top', entity: 'menu_item' },
+    select: { id: true },
+  });
+  if (!gstOnTopDone) {
+    const { count } = await prisma.menuItem.updateMany({
+      where: { priceIncludesGst: true },
+      data: { priceIncludesGst: false },
+    });
+    await writeAudit({ action: 'menu.gst_on_top', entity: 'menu_item', entityId: 'all', meta: { count } });
+    console.log(`Switched ${count} menu items to GST added on top`);
   }
 
   const numbered = await assignMissingMenuCodes();

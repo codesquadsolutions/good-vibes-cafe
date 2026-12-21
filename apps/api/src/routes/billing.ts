@@ -17,6 +17,7 @@ import {
   billPayloadFromSession,
   billingSessionInclude,
   calcOrderTotalsWithPercent,
+  grossRupees,
   linesFromSessionOrders,
   nextBillNo,
   parsePaymentMethod,
@@ -177,7 +178,7 @@ async function resolveCartItems(items: z.infer<typeof cartLineSchema>[]) {
       kind: item.kind || 'item',
       catalogKey: item.catalogKey ?? menu?.catalogKey ?? null,
       gstRate: item.gstRate ?? menu?.gstRate ?? 5,
-      priceIncludesGst: item.priceIncludesGst ?? menu?.priceIncludesGst ?? true,
+      priceIncludesGst: item.priceIncludesGst ?? menu?.priceIncludesGst ?? false,
       menu,
     };
   });
@@ -550,7 +551,7 @@ router.post('/sessions/:id/items', async (req: AuthedRequest, res, next) => {
     }
 
     const lines = await resolveCartItems(data.items);
-    const orderTotal = lines.reduce((s, l) => s + l.lineTotal, 0);
+    const orderTotal = grossRupees(toLineInputs(lines));
     const customerName =
       data.customerName?.trim() || existing.customerName || 'Guest';
     const customerPhone =
@@ -672,7 +673,7 @@ router.post('/takeaway', async (req: AuthedRequest, res, next) => {
                   customerName: data.customerName?.trim() || 'Takeaway',
                   customerPhone: data.customerPhone || '0000000000',
                   tableNumber: null,
-                  total: lines.reduce((s, l) => s + l.lineTotal, 0),
+                  total: totals.grossTotal,
                   round: 1,
                   servedAt: now,
                   items: {

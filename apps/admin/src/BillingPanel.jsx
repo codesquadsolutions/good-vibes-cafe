@@ -12,9 +12,12 @@ function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 }
 
+function roundMoney(n) {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/** Mirrors the API's calcOrderTotalsWithPercent + toRupeeTotals so the screen matches the settled bill. */
 function calcPreview(lines, discountPercent, tipAmount = 0) {
-  const gross = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  const discount = Math.round((gross * Math.max(0, Math.min(100, discountPercent || 0))) / 100);
   const tip = Math.max(0, Math.round(Number(tipAmount) || 0));
   const taxableParts = lines.map((l) => {
     const base = l.quantity * l.unitPrice;
@@ -27,16 +30,18 @@ function calcPreview(lines, discountPercent, tipAmount = 0) {
     const tax = base * rate;
     return { sub: base, tax, total: base + tax };
   });
+  const gross = roundMoney(taxableParts.reduce((s, p) => s + p.total, 0));
+  const discount = roundMoney((gross * Math.max(0, Math.min(100, discountPercent || 0))) / 100);
   const taxable = Math.round(taxableParts.reduce((s, p) => s + p.sub, 0));
-  const tax = Math.round(taxableParts.reduce((s, p) => s + p.tax, 0));
+  const tax = taxableParts.reduce((s, p) => s + p.tax, 0);
   return {
-    gross,
-    discount,
+    gross: Math.round(gross),
+    discount: Math.round(discount),
     tip,
     taxable,
     cgst: Math.round(tax / 2),
     sgst: Math.round(tax / 2),
-    payable: Math.max(0, gross - discount) + tip,
+    payable: Math.round(Math.max(0, gross - discount)) + tip,
   };
 }
 

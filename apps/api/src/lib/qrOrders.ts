@@ -9,6 +9,7 @@ import {
   sessionInclude,
 } from './foodOrders';
 import { publishCafeEvent } from './events';
+import { grossRupees } from './billing';
 import { loadLiveHappyHours, priceLineForHappyHour } from './pricing';
 import { deductStockForOrder } from './stock';
 import { lookupMenuRows, outOfStockRows, stockUsesFor, type MenuLookupRow } from './orderLines';
@@ -111,7 +112,18 @@ export async function priceQrOrder(
     return { item, menu, priced };
   });
 
-  return { ok: true, lines, total: lines.reduce((sum, l) => sum + l.priced.lineTotal, 0) };
+  return { ok: true, lines, total: linesTotal(lines) };
+}
+
+function gstFor(menu: MenuLookupRow | undefined) {
+  return { gstRate: menu?.gstRate ?? 5, priceIncludesGst: menu?.priceIncludesGst ?? false };
+}
+
+/** GST-inclusive rupees — also the amount charged online for prepaid orders. */
+function linesTotal(lines: PricedLine[]) {
+  return grossRupees(
+    lines.map(({ menu, priced }) => ({ qty: priced.quantity, unitPrice: priced.unitPrice, ...gstFor(menu) })),
+  );
 }
 
 /**
@@ -124,7 +136,7 @@ export async function placeQrOrder(
   lines: PricedLine[],
   opts: { customerNote?: string | null; inTx?: (tx: Prisma.TransactionClient, orderId: string) => Promise<void> } = {},
 ) {
-  const total = lines.reduce((sum, l) => sum + l.priced.lineTotal, 0);
+  const total = linesTotal(lines);
   const customerNote = opts.customerNote !== undefined ? opts.customerNote : data.customerNote;
 
   const result = await prisma.$transaction(async (tx) => {
@@ -167,8 +179,7 @@ export async function placeQrOrder(
             kind: item.kind,
             catalogKey: item.catalogKey ?? null,
             meta: (priced.meta as Prisma.InputJsonValue) ?? undefined,
-            gstRate: menu?.gstRate ?? 5,
-            priceIncludesGst: menu?.priceIncludesGst ?? true,
+            ...gstFor(menu),
           })),
         },
       },

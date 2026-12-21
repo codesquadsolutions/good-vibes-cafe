@@ -90,6 +90,8 @@ router.get('/menu', async (_req, res, next) => {
             sortOrder: true,
             available: true,
             catalogKey: true,
+            gstRate: true,
+            priceIncludesGst: true,
             imageUpdatedAt: true,
           },
         },

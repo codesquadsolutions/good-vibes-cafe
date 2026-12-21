@@ -90,6 +90,8 @@
           emoji: emojiFor(i.name, slug),
           desc: i.note || '',
           price: i.price,
+          gstRate: i.gstRate != null ? i.gstRate : 5,
+          gstIncl: i.priceIncludesGst === true,
           veg: true,
           pairsWith: [],
         });

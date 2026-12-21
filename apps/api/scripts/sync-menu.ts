@@ -95,7 +95,7 @@ async function main() {
         console.log(`  + ${item.name}  ₹${data.price ?? '-'}`);
         if (!dryRun && categoryId) {
           await prisma.menuItem.create({
-            data: { ...data, categoryId, catalogKey, gstRate: 5, priceIncludesGst: true },
+            data: { ...data, categoryId, catalogKey, gstRate: 5, priceIncludesGst: false },
           });
         }
         stats.created += 1;

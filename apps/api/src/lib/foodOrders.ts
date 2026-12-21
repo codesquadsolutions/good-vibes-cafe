@@ -6,6 +6,7 @@ import {
   TableSessionStatus,
 } from '@prisma/client';
 import { prisma } from './prisma';
+import { grossRupees, toLineInputs } from './billing';
 
 export const ACTIVE_KITCHEN_STATUSES: FoodOrderStatus[] = [
   FoodOrderStatus.SENT,
@@ -77,7 +78,7 @@ export function serializeTableSession(session: SessionWithOrders) {
   const billTotal =
     session.status === TableSessionStatus.PAID || session.status === TableSessionStatus.VOIDED
       ? session.payableTotal || activeOrders.reduce((sum, o) => sum + o.total, 0)
-      : activeOrders.reduce((sum, o) => sum + o.total, 0);
+      : grossRupees(toLineInputs(activeOrders.flatMap((o) => o.items)));
   const payment = 'payment' in session ? session.payment : null;
   return {
     id: session.id,

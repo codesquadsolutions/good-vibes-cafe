@@ -550,6 +550,15 @@
   const cartCount = () => S.cart.reduce((n, l) => n + l.qty, 0);
   const cartTotal = () => S.cart.reduce((n, l) => n + l.qty * linePrice(l), 0);
   const cartFullTotal = () => S.cart.reduce((n, l) => n + l.qty * l.price, 0);
+  /** GST added on top of pre-tax menu prices (5% unless the admin marked the item inclusive). */
+  function lineGst(l) {
+    const m = l.itemId ? MENU.find((x) => x.id === l.itemId) : null;
+    if (m && m.gstIncl) return 0;
+    const rate = m && m.gstRate != null ? m.gstRate : 5;
+    return (l.qty * linePrice(l) * rate) / 100;
+  }
+  const cartGst = () => S.cart.reduce((n, l) => n + lineGst(l), 0);
+  const cartPayable = () => cartTotal() + cartGst();
 
   /** Price with a struck-through original while a happy hour applies. */
   function priceHtml(full, cat, qty) {
@@ -1409,7 +1418,7 @@
   }
 
   function cartBar() {
-    return `<button class="cta live" data-act="cart"><span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartTotal())}</span></button>`;
+    return `<button class="cta live" data-act="cart"><span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartPayable())}</span></button>`;
   }
 
   function quickAddPreset(presetId) {
@@ -1575,13 +1584,13 @@
       } else if (B.phase === 'added') {
         cta.classList.add('go');
         cta.dataset.mode = 'view';
-        cta.innerHTML = `${I.check}<span>Added to your order</span><span class="r">${money(cartTotal())}</span>`;
+        cta.innerHTML = `${I.check}<span>Added to your order</span><span class="r">${money(cartPayable())}</span>`;
         cta.style.justifyContent = 'space-between';
       } else {
         cta.classList.add('live');
         cta.dataset.mode = 'view';
         cta.style.justifyContent = '';
-        cta.innerHTML = `<span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartTotal())}</span>`;
+        cta.innerHTML = `<span class="l"><span class="cnt">${cartCount()}</span>View order</span><span class="r">${money(cartPayable())}</span>`;
       }
     }
     function refreshAll() { refreshPizza(); refreshToppings(); refreshHint(); refreshCta(); }
@@ -1704,7 +1713,7 @@
 
     function placeCtaHtml() {
       return orderingOpen
-        ? `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : modeChosen() && needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`
+        ? `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : modeChosen() && needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartPayable())}</span></button>`
         : `<button class="cta" id="place"><span>Ordering paused · order at the counter</span></button>`;
     }
 
@@ -1787,7 +1796,7 @@
         ${S.mode === 'dine' && S.table ? `<div class="field"><label>Table</label><div class="input locked-input">Table ${S.table}</div></div>` : ''}
         <div class="field"><label for="f-note">Note / special instructions <span class="opt">(optional)</span></label><textarea class="input area" id="f-note" rows="2" maxlength="400" placeholder="e.g. less spicy, no onion, extra napkins">${esc(S.customerNote || '')}</textarea></div>
         ${modeChosen() ? `<p class="note">${S.mode === 'dine' && S.table ? 'We\'ll bring it to your table. Extra rounds stay on the same tab until you request the bill.' : S.mode === 'dine' ? 'Come in at your time and we\'ll seat you and serve it fresh.' : 'Collect it at the counter at your pick up time.'} ${needsPrepay() ? 'Pay online (UPI, card or netbanking) to confirm your order.' : `Pay at the counter${S.mode === 'dine' && S.table ? ' when you close the tab' : ''}.`}</p>` : ''}
-        <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartFullTotal())}</span></div>${cartFullTotal() > cartTotal() ? `<div class="hh-save"><span>Happy hour savings</span><span>\u2212${money(cartFullTotal() - cartTotal())}</span></div>` : ''}<div class="tt"><span>Total</span><span>${money(cartTotal())}</span></div></div>
+        <div class="totals"><div><span>Items (${cartCount()})</span><span>${money(cartFullTotal())}</span></div>${cartFullTotal() > cartTotal() ? `<div class="hh-save"><span>Happy hour savings</span><span>\u2212${money(cartFullTotal() - cartTotal())}</span></div>` : ''}${cartGst() > 0 ? `<div><span>GST (5%)</span><span>${money(cartGst())}</span></div>` : ''}<div class="tt"><span>Total</span><span>${money(cartPayable())}</span></div></div>
       </div>`;
       if (!dock) {
         dock = document.createElement('div');
@@ -2014,6 +2023,10 @@
     const steps = ['sent', 'preparing', 'ready'];
     const receipt = o.items.map(l => `
       <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}${l.note && l.note.trim() ? `<div class="ds">Note: ${esc(l.note.trim())}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
+    const itemsSum = o.items.reduce((n, l) => n + l.price * l.qty, 0);
+    const gstLine = o.total > itemsSum
+      ? `<div class="r"><span class="q"></span><div style="flex:1;min-width:0"><div class="nm">GST</div></div><span class="p">${money(o.total - itemsSum)}</span></div>`
+      : '';
     const noteBlock = o.customerNote
       ? `<div class="receipt-note"><span>Note</span><p>${esc(o.customerNote)}</p></div>`
       : '';
@@ -2029,7 +2042,7 @@
         <div id="t-banner"></div>
         <div class="steps" id="t-steps">${steps.map(s => `<div class="s" data-s="${s}"><div class="bar"></div>${STATUS_LABEL[s]}</div>`).join('')}</div>
         <button class="notify" id="t-notify"></button>
-        <div class="receipt">${receipt}${noteBlock}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
+        <div class="receipt">${receipt}${gstLine}${noteBlock}<div class="foot"><span>Total</span><span>${money(o.total)}</span></div></div>
         <div class="meta"><span>${esc(o.name)}</span><span>+91 ${esc(o.phone)}</span><span>${MODE_LABEL[o.mode] || o.mode}</span></div>
       </div>`,
       '', { nav: 'tab' }

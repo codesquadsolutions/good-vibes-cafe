@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Ban, CircleDollarSign, Pencil, Printer, ShoppingBag } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useLiveRefresh } from './lib/realtime';
-import { printKitchenTicket, printTableSessionBill } from './lib/printReceipt';
+import { printKitchenTicket, printSettledBill } from './lib/printReceipt';
 
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -215,6 +215,15 @@ export default function OrdersPanel({ onError, onSettleSession }) {
     }
   };
 
+  const printSessionBill = async (session) => {
+    try {
+      const res = await adminApi.billingBill(session.id);
+      printSettledBill(res.bill);
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not load bill');
+    }
+  };
+
   if (selected) {
     const isSession = selected.kind === 'session';
     const title = isSession
@@ -281,7 +290,7 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => printTableSessionBill(selected.session)}
+                  onClick={() => printSessionBill(selected.session)}
                 >
                   <Printer size={15} />
                   Print bill

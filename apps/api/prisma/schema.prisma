@@ -161,9 +161,9 @@ model MenuItem {
   available        Boolean      @default(true)
   /// optional key matching booking-app MENU/preset ids (e.g. espresso, margherita)
   catalogKey       String?      @unique @map("catalog_key")
-  /// GST percent (e.g. 5). Prices are typically GST-inclusive MRP.
+  /// GST percent (e.g. 5). Menu prices are pre-GST; tax is added on the bill.
   gstRate          Float        @default(5) @map("gst_rate")
-  priceIncludesGst Boolean      @default(true) @map("price_includes_gst")
+  priceIncludesGst Boolean      @default(false) @map("price_includes_gst")
   hsn              String?
   /// Inventory item drawn down when this menu item is sold.
   stockItemId      String?      @map("stock_item_id")
