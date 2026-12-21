@@ -322,37 +322,9 @@ const ADDED_MENU_ITEMS: Array<{ categorySlug: string; name: string; sortOrder: n
 /** Category slugs from the earlier flyer menu that the deck no longer uses. */
 export const RETIRED_MENU_CATEGORY_SLUGS = ['thirst-quenchers'];
 
-/** Default dining tables per space slug (only seeded when that space has zero tables). */
-export const DEFAULT_TABLES_BY_SPACE: Record<string, Array<{ label: string; seats: number }>> = {
-  comet: [
-    { label: 'T1', seats: 2 },
-    { label: 'T2', seats: 4 },
-    { label: 'T3', seats: 4 },
-    { label: 'T4', seats: 4 },
-    { label: 'T5', seats: 6 },
-  ],
-  cosmo: [
-    { label: 'T1', seats: 4 },
-    { label: 'T2', seats: 4 },
-    { label: 'T3', seats: 4 },
-    { label: 'T4', seats: 4 },
-    { label: 'T5', seats: 6 },
-    { label: 'T6', seats: 6 },
-    { label: 'T7', seats: 8 },
-    { label: 'T8', seats: 8 },
-  ],
-  mars: [
-    { label: 'T1', seats: 2 },
-    { label: 'T2', seats: 4 },
-    { label: 'T3', seats: 4 },
-    { label: 'T4', seats: 6 },
-  ],
-  orbit: [
-    { label: 'Long Table A', seats: 12 },
-    { label: 'Long Table B', seats: 12 },
-    { label: 'Kids Corner', seats: 6 },
-  ],
-};
+/** Default floor: T1–T15 (QR #1–15, no space). Only seeded when the cafe has no tables at all. */
+export const DEFAULT_TABLE_COUNT = 15;
+export const DEFAULT_TABLE_SEATS = 4;
 
 export async function ensureDefaultData() {
   // Rename legacy space slugs → COMET / COSMO / MARS / ORBIT (idempotent).
@@ -389,18 +361,13 @@ export async function ensureDefaultData() {
     });
   }
 
-  // Seed default tables once per space (skip spaces that already have any tables).
-  const spaces = await prisma.space.findMany({
-    select: { id: true, slug: true, _count: { select: { tables: true } } },
-  });
-  for (const space of spaces) {
-    const defaults = DEFAULT_TABLES_BY_SPACE[space.slug];
-    if (!defaults || space._count.tables > 0) continue;
+  if ((await prisma.cafeTable.count()) === 0) {
     await prisma.cafeTable.createMany({
-      data: defaults.map((table, index) => ({
-        spaceId: space.id,
-        label: table.label,
-        seats: table.seats,
+      data: Array.from({ length: DEFAULT_TABLE_COUNT }, (_, index) => ({
+        spaceId: null,
+        label: `T${index + 1}`,
+        orderNumber: index + 1,
+        seats: DEFAULT_TABLE_SEATS,
         sortOrder: index + 1,
         active: true,
       })),
