@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banknote, IndianRupee, Search, ShoppingBag, Trash2 } from 'lucide-react';
+import { Banknote, IndianRupee, Printer, Search, ShoppingBag, Trash2 } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useCafeEvents, useLiveRefresh } from './lib/realtime';
 import { printSettledBill } from './lib/printReceipt';
@@ -64,6 +64,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [tipCustom, setTipCustom] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  /** '' until the cashier picks Cash or UPI; settling needs an explicit confirm. */
+  const [payMethod, setPayMethod] = useState('');
   const [busy, setBusy] = useState(false);
   /** null until loaded; whether the QR order app accepts new orders. */
   const [qrOrdering, setQrOrdering] = useState(null);
@@ -72,6 +74,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const setNotice = (text) => setNoticeState(text ? { text, id: Date.now() } : null);
 
   const upiId = shop?.upiId || DEFAULT_UPI_ID;
+
+  useEffect(() => {
+    setPayMethod('');
+  }, [mode, selectedTabId, pendingTableId]);
 
   const load = async () => {
     try {
@@ -430,6 +436,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setTipCustom(false);
     setCustomerName('');
     setCustomerPhone('');
+    setPayMethod('');
     setSelectedTabId('');
     setPendingTableId('');
     setMergeIntoId('');
@@ -911,26 +918,41 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
             </div>
           </div>
 
-          <div className="billing-pay-actions">
+          <div className="billing-pay-actions" role="radiogroup" aria-label="Payment method">
             <button
               type="button"
-              className="btn btn-dark"
+              role="radio"
+              aria-checked={payMethod === 'cash'}
+              className={`btn ${payMethod === 'cash' ? 'btn-dark' : 'btn-outline'}`}
               disabled={busy || !activeLines.length}
-              onClick={() => checkout('cash')}
+              onClick={() => setPayMethod((m) => (m === 'cash' ? '' : 'cash'))}
             >
               <Banknote size={16} />
               Cash
             </button>
             <button
               type="button"
-              className="btn btn-outline"
+              role="radio"
+              aria-checked={payMethod === 'upi'}
+              className={`btn ${payMethod === 'upi' ? 'btn-dark' : 'btn-outline'}`}
               disabled={busy || !activeLines.length}
-              onClick={() => checkout('upi')}
+              onClick={() => setPayMethod((m) => (m === 'upi' ? '' : 'upi'))}
             >
               <IndianRupee size={16} />
               UPI
             </button>
           </div>
+          {payMethod ? (
+            <button
+              type="button"
+              className="btn btn-dark billing-confirm-btn"
+              disabled={busy || !activeLines.length}
+              onClick={() => checkout(payMethod)}
+            >
+              <Printer size={16} />
+              {busy ? 'Saving…' : `Confirm & print · ${payMethod === 'upi' ? 'UPI' : 'Cash'}`}
+            </button>
+          ) : null}
         </aside>
       </div>
     </section>
