@@ -448,13 +448,6 @@ function WordGreeting({ text }) {
   );
 }
 
-const SEARCH_HINTS = [
-  'Find a booking…',
-  'Search guest name…',
-  'Lookup phone or code…',
-  'Ask about today’s floor…',
-];
-
 function RollingNumber({ value, className = '' }) {
   const target = Number(value) || 0;
   const [display, setDisplay] = useState(0);
@@ -608,7 +601,6 @@ export default function App() {
   const [offerDesc, setOfferDesc] = useState('');
   const [offerValid, setOfferValid] = useState('2026-12-31');
   const [booting, setBooting] = useState(() => !prefersReducedMotion());
-  const [hintIndex, setHintIndex] = useState(0);
   const [showSpaceForm, setShowSpaceForm] = useState(false);
   const [showBookingForm, setShowBookingForm] = useState(false);
   const [bookingDetailId, setBookingDetailId] = useState(null);
@@ -706,21 +698,12 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setTab('bookings');
-        if (isMobile) setRailOpen(true);
-        searchRef.current?.focus();
+        window.setTimeout(() => searchRef.current?.focus(), 0);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isMobile]);
-
-  useEffect(() => {
-    if (!admin || search) return undefined;
-    const timer = window.setInterval(() => {
-      setHintIndex((i) => (i + 1) % SEARCH_HINTS.length);
-    }, 2600);
-    return () => window.clearInterval(timer);
-  }, [admin, search]);
+  }, []);
 
   const finishBoot = useCallback(() => setBooting(false), []);
 
@@ -1557,6 +1540,11 @@ export default function App() {
         onActivity={refreshStats}
         canSeeInventory={canAccessMenu(admin, 'inventory')}
         onOpenInventory={() => goTab('inventory')}
+        canSeeBilling={canAccessMenu(admin, 'billing')}
+        onOpenBill={(sessionId) => {
+          setSettleSessionId(sessionId);
+          goTab('billing');
+        }}
       />
       {historyItem && (
         <MenuItemHistory
@@ -1635,32 +1623,11 @@ export default function App() {
             </div>
           </div>
 
-          <label
-            className={`dock-search ${search ? 'has-value' : ''}`}
-            data-dock
-            data-tip="Search ⌘K"
-          >
-            <span className="search-orb" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
+          <div className="dock-search dock-cafe-name">
             <span className="dock-search-field">
-              <input
-                ref={searchRef}
-                type="search"
-                placeholder=""
-                aria-label="Search bookings"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  goTab('bookings');
-                }}
-              />
-              {!search && <span className="typed-hint">{SEARCH_HINTS[hintIndex]}</span>}
+              <strong>Cafe Good Vibes</strong>
             </span>
-            <span className="kbd">⌘K</span>
-          </label>
+          </div>
 
           <nav className="dock-nav-wrap" aria-label="Workspace">
             <div className="dock-section">
@@ -1698,26 +1665,11 @@ export default function App() {
                   <span className="dock-link-label">Billing</span>
                 </button>
               )}
-              {canAccessMenu(admin, 'today') && (
-                <button
-                  type="button"
-                  className={`dock-link ${tab === 'today' ? 'active' : ''}`}
-                  style={{ '--i': 3 }}
-                  data-dock
-                  data-tip="Today"
-                  aria-label="Today"
-                  aria-current={tab === 'today' ? 'page' : undefined}
-                  onClick={() => goTab('today')}
-                >
-                  <CalendarDays size={18} />
-                  <span className="dock-link-label">Today</span>
-                </button>
-              )}
               {canAccessMenu(admin, 'kitchen') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'kitchen' ? 'active' : ''}`}
-                  style={{ '--i': 4 }}
+                  style={{ '--i': 3 }}
                   data-dock
                   data-tip="Kitchen"
                   aria-label="Kitchen"
@@ -1726,13 +1678,16 @@ export default function App() {
                 >
                   <ChefHat size={18} />
                   <span className="dock-link-label">Kitchen</span>
+                  {(stats?.kitchen?.sent ?? 0) > 0 && (
+                    <span className="dock-count">{stats.kitchen.sent}</span>
+                  )}
                 </button>
               )}
               {canAccessMenu(admin, 'orders') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'orders' ? 'active' : ''}`}
-                  style={{ '--i': 5 }}
+                  style={{ '--i': 4 }}
                   data-dock
                   data-tip="Orders"
                   aria-label="Orders"
@@ -1741,6 +1696,21 @@ export default function App() {
                 >
                   <ShoppingBag size={18} />
                   <span className="dock-link-label">Orders</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'menu') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
+                  style={{ '--i': 5 }}
+                  data-dock
+                  data-tip="Menu"
+                  aria-label="Menu"
+                  aria-current={tab === 'menu' ? 'page' : undefined}
+                  onClick={() => goTab('menu')}
+                >
+                  <Utensils size={18} />
+                  <span className="dock-link-label">Menu</span>
                 </button>
               )}
               {canAccessMenu(admin, 'eightysix') && (
@@ -1776,11 +1746,26 @@ export default function App() {
                   )}
                 </button>
               )}
+              {canAccessMenu(admin, 'today') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'today' ? 'active' : ''}`}
+                  style={{ '--i': 8 }}
+                  data-dock
+                  data-tip="Today"
+                  aria-label="Today"
+                  aria-current={tab === 'today' ? 'page' : undefined}
+                  onClick={() => goTab('today')}
+                >
+                  <CalendarDays size={18} />
+                  <span className="dock-link-label">Today</span>
+                </button>
+              )}
               {canAccessMenu(admin, 'spaces') && (
                 <button
                   type="button"
                   className={`dock-link ${tab === 'spaces' ? 'active' : ''}`}
-                  style={{ '--i': 8 }}
+                  style={{ '--i': 9 }}
                   data-dock
                   data-tip="Spaces"
                   aria-label="Spaces"
@@ -1795,7 +1780,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`dock-link ${tab === 'tables' ? 'active' : ''}`}
-                  style={{ '--i': 9 }}
+                  style={{ '--i': 10 }}
                   data-dock
                   data-tip="Tables"
                   aria-label="Tables"
@@ -1804,21 +1789,6 @@ export default function App() {
                 >
                   <Table2 size={18} />
                   <span className="dock-link-label">Tables</span>
-                </button>
-              )}
-              {canAccessMenu(admin, 'menu') && (
-                <button
-                  type="button"
-                  className={`dock-link ${tab === 'menu' ? 'active' : ''}`}
-                  style={{ '--i': 10 }}
-                  data-dock
-                  data-tip="Menu"
-                  aria-label="Menu"
-                  aria-current={tab === 'menu' ? 'page' : undefined}
-                  onClick={() => goTab('menu')}
-                >
-                  <Utensils size={18} />
-                  <span className="dock-link-label">Menu</span>
                 </button>
               )}
               {canAccessMenu(admin, 'inventory') && (
@@ -2508,6 +2478,7 @@ export default function App() {
               <div className="toolbar bookings-filters">
                 <input
                   type="search"
+                  ref={searchRef}
                   className="input bookings-filter-search"
                   placeholder="Code, guest, or phone"
                   aria-label="Search bookings"

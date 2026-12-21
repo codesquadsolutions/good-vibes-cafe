@@ -452,6 +452,15 @@ model FoodOrderItem {
   @@map("food_order_items")
 }
 
+/// Shop-wide switches, e.g. whether the QR order app accepts orders
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_settings")
+}
+
 /// Sold-out keys for the QR booking-app catalog (MENU ids + pizza preset ids)
 model CatalogHold {
   key       String   @id

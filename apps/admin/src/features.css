@@ -391,6 +391,168 @@ button.heat-badge {
   font-size: 0.92rem;
 }
 
+/* —— New-order flash (same shell as staff call, green accent, auto-closes) —— */
+.order-flash {
+  cursor: pointer;
+  background: radial-gradient(circle at 50% 40%, rgba(79, 170, 104, 0.36), rgba(22, 52, 32, 0.66) 70%);
+}
+
+.order-flash::before {
+  background: rgba(79, 170, 104, 0.2);
+}
+
+.order-flash .waiter-flash-bell {
+  background: #8fd9a8;
+  color: #0f4a26;
+}
+
+.order-flash .waiter-flash-bell i {
+  border-color: #4faa68;
+}
+
+.order-flash .waiter-flash-bell svg {
+  transform-origin: 50% 90%;
+  animation: orderHatBounce 0.9s var(--spring) infinite;
+}
+
+.order-flash .waiter-flash-eyebrow {
+  color: var(--bamboo);
+}
+
+.order-flash-items {
+  list-style: none;
+  display: grid;
+  gap: 0.2rem;
+  width: 100%;
+  margin: 0.6rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 14px;
+  background: rgba(47, 90, 56, 0.08);
+  text-align: left;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.order-flash-items b {
+  color: var(--bamboo);
+}
+
+.order-flash-more {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.order-flash-total {
+  margin-top: 0.35rem;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--wine-deep);
+}
+
+.order-flash-timer {
+  position: absolute;
+  left: 1.6rem;
+  right: 1.6rem;
+  bottom: 0.65rem;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bamboo);
+  transform-origin: left center;
+  animation: orderFlashTimer linear both;
+}
+
+@keyframes orderFlashTimer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes orderHatBounce {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  30% {
+    transform: translateY(-6px) rotate(-6deg);
+  }
+  60% {
+    transform: translateY(0) rotate(4deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-flash .waiter-flash-bell svg,
+  .order-flash .waiter-flash-bell i {
+    animation: none;
+  }
+}
+
+/* —— Bill-request flash + tray (same shell as staff call, indigo accent, stays in tray until settled) —— */
+.bill-flash {
+  background: radial-gradient(circle at 50% 40%, rgba(99, 112, 240, 0.4), rgba(24, 27, 78, 0.74) 70%);
+}
+
+.bill-flash::before {
+  background: rgba(99, 112, 240, 0.24);
+}
+
+.bill-flash .waiter-flash-bell {
+  background: #c3c9ff;
+  color: #262c86;
+}
+
+.bill-flash .waiter-flash-bell i {
+  border-color: #6370f0;
+}
+
+.bill-flash .waiter-flash-bell svg {
+  transform-origin: 50% 100%;
+  animation: billReceipt 1s ease-in-out infinite;
+}
+
+.bill-flash .waiter-flash-eyebrow {
+  color: #3d47c9;
+}
+
+.bill-flash .waiter-flash-actions .btn-dark {
+  background: #3d47c9;
+  color: #fff;
+}
+
+.bill-tray {
+  background: #262c86;
+}
+
+.bill-tray .waiter-tray-head svg:first-child {
+  color: #c3c9ff;
+  animation: billReceipt 1.4s ease-in-out infinite;
+}
+
+.bill-tray .waiter-tray-list .btn-dark {
+  background: #c3c9ff;
+  color: #262c86;
+}
+
+@keyframes billReceipt {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+  25% {
+    transform: translateY(-5px) scaleY(1.06);
+  }
+  50% {
+    transform: translateY(0) scaleY(0.96);
+  }
+  75% {
+    transform: translateY(-2px) rotate(-4deg);
+  }
+}
+
 .live-corner {
   position: fixed;
   right: 1rem;

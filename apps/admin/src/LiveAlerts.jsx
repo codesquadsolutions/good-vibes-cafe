@@ -1,25 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BellRing, Boxes, Check, ChevronDown, X } from 'lucide-react';
+import { BellRing, Boxes, Check, ChefHat, ChevronDown, Receipt, X } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useCafeEvents, useLiveRefresh, useRealtimeStatus } from './lib/realtime';
 
 let audioCtx = null;
 
 /** Two-tone "ding-dong" so a staff call sounds different from the kitchen order bell. */
-function playCallChime() {
+const CALL_NOTES = [
+  [988, 0],
+  [784, 0.32],
+  [988, 0.9],
+  [784, 1.22],
+];
+
+/** Quick rising "ka-ching" so a bill request is told apart from a staff call by ear. */
+const BILL_NOTES = [
+  [1047, 0],
+  [1319, 0.12],
+  [1568, 0.24],
+  [1047, 0.8],
+  [1319, 0.92],
+  [1568, 1.04],
+];
+
+function playChime(notes) {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     audioCtx = audioCtx || new Ctx();
     if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     const now = audioCtx.currentTime;
-    [
-      [988, 0],
-      [784, 0.32],
-      [988, 0.9],
-      [784, 1.22],
-    ].forEach(([freq, offset]) => {
+    notes.forEach(([freq, offset]) => {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.type = 'sine';
@@ -36,6 +48,25 @@ function playCallChime() {
   }
 }
 
+const ORDER_FLASH_MS = 5000;
+const ORDER_FLASH_MAX_LINES = 4;
+
+function money(n) {
+  return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+}
+
+function orderFlashTitle(order) {
+  if (order.mode === 'dine' && order.tableNumber != null) return `Table ${order.tableNumber}`;
+  if (order.mode === 'delivery') return 'Delivery';
+  if (order.mode === 'pickup') return 'Pickup';
+  return `Order #${order.number}`;
+}
+
+function orderFlashEyebrow(order) {
+  const base = order.source === 'pos' ? 'Sent to kitchen' : 'New order';
+  return order.round > 1 ? `${base} · Round ${order.round}` : base;
+}
+
 function elapsedLabel(iso, now) {
   const secs = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
   if (secs < 60) return `${secs}s`;
@@ -43,18 +74,34 @@ function elapsedLabel(iso, now) {
   return `${mins}m ${String(secs % 60).padStart(2, '0')}s`;
 }
 
+function billSummary(session) {
+  return {
+    id: session.id,
+    tableNumber: session.tableNumber ?? null,
+    customerName: session.customerName || '',
+    billTotal: session.billTotal || 0,
+    billRequestedAt: session.billRequestedAt || session.updatedAt || new Date().toISOString(),
+  };
+}
+
 /**
- * App-wide live layer: staff-call flash + tray, low-stock toasts, live status dot,
- * and a nudge for the parent to refresh dashboard stats when anything changes.
+ * App-wide live layer: staff-call and bill-request flashes + trays, low-stock toasts,
+ * live status dot, and a nudge for the parent to refresh dashboard stats when anything changes.
  */
-export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventory }) {
+export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventory, canSeeBilling, onOpenBill }) {
   const [calls, setCalls] = useState([]);
   const [flash, setFlash] = useState(null);
+  const [bills, setBills] = useState([]);
+  const [billFlash, setBillFlash] = useState(null);
+  const [orderFlash, setOrderFlash] = useState(null);
   const [trayOpen, setTrayOpen] = useState(false);
+  const [billTrayOpen, setBillTrayOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [now, setNow] = useState(Date.now());
   const [busyId, setBusyId] = useState('');
   const flashTimer = useRef(null);
+  const billFlashTimer = useRef(null);
+  const orderFlashTimer = useRef(null);
   const status = useRealtimeStatus();
 
   const loadCalls = useCallback(async () => {
@@ -66,11 +113,29 @@ export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventor
     }
   }, []);
 
+  /** Tabs waiting for their bill stay in the tray until settled, or re-opened by a new round. */
+  const loadBills = useCallback(async () => {
+    try {
+      const res = await adminApi.billingOpenTabs();
+      setBills((res.sessions || []).filter((s) => s.status === 'bill_requested').map(billSummary));
+    } catch {
+      /* keep last list */
+    }
+  }, []);
+
   useEffect(() => {
     loadCalls();
-  }, [loadCalls]);
+    loadBills();
+  }, [loadCalls, loadBills]);
 
   useLiveRefresh(loadCalls, { types: ['waiter.call', 'waiter.updated'], fastMs: 8000, slowMs: 60000 });
+
+  useLiveRefresh(loadBills, {
+    types: ['bill.requested', 'session.updated', 'order.created', 'order.updated'],
+    fastMs: 15000,
+    slowMs: 60000,
+    debounceMs: 600,
+  });
 
   useLiveRefresh(() => onActivity?.(), {
     types: ['order.created', 'order.updated', 'session.updated', 'bill.requested', 'stock.low', 'waiter.call', 'waiter.updated'],
@@ -85,10 +150,20 @@ export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventor
       if (!call) return;
       setCalls((list) => [...list.filter((c) => c.id !== call.id), call]);
       setFlash({ ...call, repeat: !!event.payload?.repeat });
-      playCallChime();
+      playChime(CALL_NOTES);
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
       clearTimeout(flashTimer.current);
       flashTimer.current = setTimeout(() => setFlash(null), 9000);
+    } else if (event.type === 'bill.requested') {
+      const p = event.payload;
+      if (!p?.sessionId) return;
+      const bill = billSummary({ ...p, id: p.sessionId, billRequestedAt: event.at });
+      setBills((list) => [...list.filter((b) => b.id !== bill.id), bill]);
+      setBillFlash(bill);
+      playChime(BILL_NOTES);
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120, 60, 120]);
+      clearTimeout(billFlashTimer.current);
+      billFlashTimer.current = setTimeout(() => setBillFlash(null), 9000);
     } else if (event.type === 'waiter.updated') {
       const call = event.payload?.call;
       if (!call) return;
@@ -102,20 +177,44 @@ export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventor
       const id = `${item.id}-${event.at}`;
       setToasts((list) => [...list.slice(-2), { id, item }]);
       setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 8000);
+    } else if (event.type === 'order.created') {
+      const order = event.payload?.order;
+      if (!order) return;
+      setOrderFlash({ ...order, source: event.payload?.source, key: `${order.id}-${event.at}` });
+      clearTimeout(orderFlashTimer.current);
+      orderFlashTimer.current = setTimeout(() => setOrderFlash(null), ORDER_FLASH_MS);
     }
-  }, ['waiter.call', 'waiter.updated', 'stock.low']);
+  }, ['waiter.call', 'waiter.updated', 'bill.requested', 'stock.low', 'order.created']);
 
+  const ticking = calls.length > 0 || bills.length > 0;
   useEffect(() => {
-    if (!calls.length) return undefined;
+    if (!ticking) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [calls.length]);
+  }, [ticking]);
 
-  useEffect(() => () => clearTimeout(flashTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(flashTimer.current);
+      clearTimeout(billFlashTimer.current);
+      clearTimeout(orderFlashTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!calls.length) setTrayOpen(false);
   }, [calls.length]);
+
+  useEffect(() => {
+    if (!bills.length) setBillTrayOpen(false);
+  }, [bills.length]);
+
+  const openBill = (bill) => {
+    setBillFlash(null);
+    setBillTrayOpen(false);
+    onOpenBill?.(bill.id);
+  };
 
   const attend = async (call) => {
     setBusyId(call.id);
@@ -152,6 +251,75 @@ export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventor
                 Later
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {!flash && billFlash && (
+        <div
+          className="waiter-flash bill-flash"
+          role="alertdialog"
+          aria-live="assertive"
+          aria-label={`Table ${billFlash.tableNumber ?? ''} requested the bill`}
+        >
+          <div className="waiter-flash-card">
+            <span className="waiter-flash-bell" aria-hidden="true">
+              <i />
+              <i />
+              <Receipt size={40} />
+            </span>
+            <span className="waiter-flash-eyebrow">Bill requested</span>
+            <strong className="waiter-flash-table">
+              {billFlash.tableNumber != null ? `Table ${billFlash.tableNumber}` : 'Table tab'}
+            </strong>
+            {billFlash.customerName && <span className="waiter-flash-name">{billFlash.customerName}</span>}
+            <span className="order-flash-total">{money(billFlash.billTotal)}</span>
+            <div className="waiter-flash-actions">
+              {canSeeBilling && (
+                <button type="button" className="btn btn-dark" onClick={() => openBill(billFlash)}>
+                  <Receipt size={16} /> Open bill
+                </button>
+              )}
+              <button type="button" className="btn btn-ghost" onClick={() => setBillFlash(null)}>
+                Later
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!flash && !billFlash && orderFlash && (
+        <div
+          key={orderFlash.key}
+          className="waiter-flash order-flash"
+          role="alert"
+          aria-live="assertive"
+          onClick={() => setOrderFlash(null)}
+        >
+          <div className="waiter-flash-card">
+            <span className="waiter-flash-bell" aria-hidden="true">
+              <i />
+              <i />
+              <ChefHat size={40} />
+            </span>
+            <span className="waiter-flash-eyebrow">{orderFlashEyebrow(orderFlash)}</span>
+            <strong className="waiter-flash-table">{orderFlashTitle(orderFlash)}</strong>
+            <span className="waiter-flash-name">
+              #{orderFlash.number}
+              {orderFlash.customerName ? ` · ${orderFlash.customerName}` : ''}
+            </span>
+            <ul className="order-flash-items">
+              {(orderFlash.items || []).slice(0, ORDER_FLASH_MAX_LINES).map((item) => (
+                <li key={item.id}>
+                  <b>{item.quantity}×</b> {item.name}
+                </li>
+              ))}
+              {(orderFlash.items?.length || 0) > ORDER_FLASH_MAX_LINES && (
+                <li className="order-flash-more">+{orderFlash.items.length - ORDER_FLASH_MAX_LINES} more</li>
+              )}
+            </ul>
+            <span className="order-flash-total">{money(orderFlash.total)}</span>
+            <i className="order-flash-timer" style={{ animationDuration: `${ORDER_FLASH_MS}ms` }} />
           </div>
         </div>
       )}
@@ -208,6 +376,45 @@ export default function LiveAlerts({ onActivity, canSeeInventory, onOpenInventor
                     >
                       On my way
                     </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {bills.length > 0 && (
+          <div className={`waiter-tray bill-tray ${billTrayOpen ? 'open' : ''}`}>
+            <button
+              type="button"
+              className="waiter-tray-head"
+              aria-expanded={billTrayOpen}
+              onClick={() => setBillTrayOpen((v) => !v)}
+            >
+              <Receipt size={16} />
+              <span>
+                {bills.length} bill{bills.length === 1 ? '' : 's'} requested
+              </span>
+              <ChevronDown size={16} className="waiter-tray-chevron" />
+            </button>
+            {billTrayOpen && (
+              <ul className="waiter-tray-list">
+                {bills.map((bill) => (
+                  <li key={bill.id}>
+                    <div>
+                      <strong>
+                        {bill.tableNumber != null ? `Table ${bill.tableNumber}` : 'Table tab'} · {money(bill.billTotal)}
+                      </strong>
+                      <small>
+                        {bill.customerName ? `${bill.customerName} · ` : ''}
+                        waiting {elapsedLabel(bill.billRequestedAt, now)}
+                      </small>
+                    </div>
+                    {canSeeBilling && (
+                      <button type="button" className="btn btn-dark btn-sm" onClick={() => openBill(bill)}>
+                        Open bill
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

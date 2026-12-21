@@ -31,8 +31,13 @@
     base: API_BASE,
     menu: () => request('/api/menu'),
     soldOut: () => request('/api/sold-out'),
-    createOrder: (payload) =>
-      request('/api/orders', { method: 'POST', body: JSON.stringify(payload) }),
+    ordering: () => request('/api/ordering'),
+    createOrder: (payload, phoneToken) =>
+      request('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: { Authorization: 'Bearer ' + phoneToken },
+      }),
     /** Razorpay order for a prepay cart; the API prices it, the browser never sends an amount. */
     createPayment: (payload, phoneToken) =>
       request('/api/create-order', {

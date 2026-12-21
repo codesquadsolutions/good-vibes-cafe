@@ -312,6 +312,21 @@ button.kpi-chip.active,
   background: var(--neu-bg-hi);
 }
 
+.toolbar-row input[type='search'],
+.toolbar-row select {
+  border-color: transparent;
+  background-color: var(--neu-bg);
+  box-shadow: var(--neu-press-sm);
+}
+
+.billing-search input[type='search'] {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .bookings-date-clear {
   background: var(--neu-bg);
   box-shadow: var(--neu-raise-xs);
@@ -474,7 +489,7 @@ button.kpi-chip.active,
 }
 
 .billing-product-grid {
-  padding: 6px;
+  padding: 4px;
 }
 
 /* —— Overlays —— */

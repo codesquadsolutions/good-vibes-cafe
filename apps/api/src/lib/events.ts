@@ -8,7 +8,8 @@ export type CafeEventType =
   | 'waiter.call'
   | 'waiter.updated'
   | 'menu.updated'
-  | 'stock.low';
+  | 'stock.low'
+  | 'ordering.updated';
 
 export type CafeEvent = {
   type: CafeEventType;

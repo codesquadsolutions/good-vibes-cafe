@@ -13,9 +13,11 @@ import { publishCafeEvent } from '../lib/events';
 import { serializeHappyHourRule } from '../lib/pricing';
 import { reverseStockForOrders } from '../lib/stock';
 import { nowIstParts } from '../lib/time';
+import { verifyPhoneToken } from '../lib/phoneAuth';
 import { createFoodOrderSchema, isPrepayOrder, placeQrOrder, priceQrOrder } from '../lib/qrOrders';
 import { serializeWaiterCall } from '../lib/waiterCalls';
 import { menuItemImagePath } from '../lib/menuImages';
+import { isQrOrderingEnabled, QR_ORDERING_PAUSED_MESSAGE } from '../lib/settings';
 
 const router = Router();
 
@@ -247,8 +249,20 @@ router.post('/waiter-calls/:id/cancel', async (req, res, next) => {
   }
 });
 
+/** Whether the QR order app is taking orders (staff toggle on the Billing page). */
+router.get('/ordering', async (_req, res, next) => {
+  try {
+    res.json({ enabled: await isQrOrderingEnabled() });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/orders', async (req, res, next) => {
   try {
+    if (!(await isQrOrderingEnabled())) {
+      return res.status(503).json({ error: QR_ORDERING_PAUSED_MESSAGE, orderingPaused: true });
+    }
     const data = createFoodOrderSchema.parse(req.body);
     const mode = parseFoodOrderMode(data.mode);
     if (!mode) {
@@ -259,6 +273,14 @@ router.post('/orders', async (req, res, next) => {
     }
     if (isPrepayOrder(mode, data.tableNumber)) {
       return res.status(402).json({ error: 'Pay online to place this order', paymentRequired: true });
+    }
+
+    const check = await verifyPhoneToken(req.get('authorization'));
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error, otpRequired: check.otpRequired });
+    }
+    if (check.phone !== data.customerPhone) {
+      return res.status(403).json({ error: 'Phone number does not match the verified number', otpRequired: true });
     }
 
     const priced = await priceQrOrder(data);

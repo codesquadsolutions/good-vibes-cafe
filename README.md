@@ -104,7 +104,9 @@ Custom domain for QR ordering: attach `order.cafegoodvibes.in` to hosting site `
 
 ### Online prepay: phone OTP + Razorpay (order site)
 
-Pickup and pre-booked dine-in orders need a Firebase phone login, then Razorpay Checkout. `POST /api/orders` refuses them (402); they go through `POST /api/create-order` (API prices the cart, opens a Razorpay order) and `POST /api/verify-payment` (checks the signature, then sends the order to the kitchen with a `PAID ONLINE` note). QR table orders are unaffected.
+Pickup and pre-booked dine-in orders need a Firebase phone login, then Razorpay Checkout. `POST /api/orders` refuses them (402); they go through `POST /api/create-order` (API prices the cart, opens a Razorpay order) and `POST /api/verify-payment` (checks the signature, then sends the order to the kitchen with a `PAID ONLINE` note).
+
+QR table orders also need the phone login (once per phone): `POST /api/orders` refuses them without a Firebase token for the same number (401/403 with `otpRequired`), but they are still paid at the counter. When deploying this, run `npm run deploy:order` first, wait 5 minutes (order-site JS is cached for 300s), then deploy the backend — otherwise phones on the old app get stuck in an OTP loop.
 
 VPS `.env` needs `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (test keys `rzp_test_…`, swap for live keys at launch). The `online_payments` table is new, so run the `prisma db push` step on deploy.
 

@@ -187,18 +187,6 @@ h1.title, .title {
 .search input { flex: 1; background: none; border: 0; outline: 0; font-size: 14.5px; min-width: 0; }
 .search input::placeholder { color: var(--mute); }
 
-.chips {
-  position: sticky; top: 60px; z-index: 15;
-  display: flex; gap: 10px; overflow-x: auto; padding: 12px 18px 14px; scrollbar-width: none;
-  background: linear-gradient(var(--bg) 75%, var(--bg-clear));
-}
-.chips::-webkit-scrollbar { display: none; }
-.chip {
-  flex: none; padding: 8px 15px; border-radius: 99px; font-size: 13px; font-weight: 600;
-  background: var(--card); color: var(--mute); box-shadow: var(--neu-sm); transition: all .15s;
-}
-.chip.on { background: var(--accent); color: var(--on-accent); box-shadow: var(--glow); }
-
 .section { padding: 8px 18px 0; }
 .section h2 {
   font-family: var(--serif); font-size: 21px; font-weight: 600; margin: 18px 0 10px;
@@ -212,17 +200,18 @@ h1.title, .title {
 .section h2 + .sub-head { margin-top: 4px; }
 
 .build-card {
-  position: relative; display: flex; align-items: center; gap: 14px; width: 100%; text-align: left;
-  padding: 14px 16px; border-radius: 22px; overflow: hidden;
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 8px 14px 8px 10px; border-radius: 18px; overflow: hidden;
   background: var(--card); box-shadow: var(--neu-out);
   transition: transform .12s, box-shadow .15s;
 }
 .build-card:active { transform: scale(.985); box-shadow: var(--neu-in); }
-.build-card .pz { width: 84px; height: 84px; flex: none; margin: -2px 0; animation: spinSlow 40s linear infinite; }
+.build-card .pz { width: 42px; height: 42px; flex: none; animation: spinSlow 40s linear infinite; }
 @keyframes spinSlow { to { transform: rotate(360deg); } }
-.build-card h3 { font-family: var(--serif); font-size: 21px; margin: 0; font-weight: 600; }
-.build-card p { margin: 3px 0 8px; font-size: 12.5px; color: var(--mute); }
-.build-card .go { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--accent-text); }
+.build-card > div:last-child { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.build-card h3 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.build-card p { display: none; }
+.build-card .go { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--accent-text); }
 .build-card .go svg { width: 14px; height: 14px; }
 
 .item {
@@ -305,6 +294,33 @@ h1.title, .title {
 .cta .cnt {
   min-width: 22px; height: 22px; border-radius: 11px; padding: 0 6px; background: rgba(0, 0, 0, .18); font-size: 12px; display: grid; place-items: center;
 }
+
+/* menu categories button, pinned above the bottom nav (and the cart bar when it shows) */
+.menu-fab {
+  position: absolute; right: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 38;
+  display: flex; align-items: center; gap: 7px; height: 42px; padding: 0 17px 0 14px; border-radius: 21px;
+  background: var(--text); color: var(--bg);
+  font-size: 12.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .38);
+  transition: bottom .25s ease, transform .1s;
+}
+.menu-fab svg { width: 18px; height: 18px; }
+.menu-fab:active { transform: scale(.95); }
+.page:has(.dock) .menu-fab { bottom: calc(162px + env(safe-area-inset-bottom)); }
+
+.cat-sheet { margin-top: 10px; }
+.cat-sheet-group + .cat-sheet-group { margin-top: 14px; }
+.cat-sheet-group .label {
+  margin-bottom: 4px; font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--accent-text);
+}
+.cat-sheet-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+  padding: 11px 2px; text-align: left; font-size: 15px; font-weight: 600; color: var(--text);
+  border-bottom: 1px solid var(--groove);
+}
+.cat-sheet-group .cat-sheet-row:last-child { border-bottom: 0; }
+.cat-sheet-row b { font-size: 13px; font-weight: 700; color: var(--mute); }
+.cat-sheet-row:active { color: var(--accent-text); }
 
 /* ---------- bottom nav ---------- */
 .nav {

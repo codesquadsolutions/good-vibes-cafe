@@ -179,6 +179,12 @@ export const adminApi = {
       body: JSON.stringify(data),
     }),
   billingShop: () => request('/api/admin/billing/shop'),
+  qrOrdering: () => request('/api/admin/billing/ordering'),
+  setQrOrdering: (enabled) =>
+    request('/api/admin/billing/ordering', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
   billingMenu: () => request('/api/admin/billing/menu'),
   billingOpenTabs: () => request('/api/admin/billing/open-tabs'),
   billingFloor: () => request('/api/admin/billing/floor'),

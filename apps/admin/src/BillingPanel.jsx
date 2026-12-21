@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banknote, Copy, IndianRupee, Plus, Search, ShoppingBag, Trash2, X } from 'lucide-react';
+import { Banknote, Copy, IndianRupee, Search, ShoppingBag, Trash2, X } from 'lucide-react';
 import { adminApi } from './lib/api';
-import { useLiveRefresh } from './lib/realtime';
+import { useCafeEvents, useLiveRefresh } from './lib/realtime';
 import { printSettledBill } from './lib/printReceipt';
 
 const DEFAULT_UPI_ID = '9916087397-3@ybl';
@@ -52,6 +52,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [q, setQ] = useState('');
   const [cart, setCart] = useState([]);
   const [selectedTabId, setSelectedTabId] = useState(settleSessionId || '');
+  /** Free table picked at the counter; its tab is only opened once items are sent. */
+  const [pendingTableId, setPendingTableId] = useState('');
   const [mergeIntoId, setMergeIntoId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
   const [tipAmount, setTipAmount] = useState(0);
@@ -62,7 +64,11 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [showUpiPay, setShowUpiPay] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  /** null until loaded; whether the QR order app accepts new orders. */
+  const [qrOrdering, setQrOrdering] = useState(null);
+  const [qrOrderingBusy, setQrOrderingBusy] = useState(false);
+  const [notice, setNoticeState] = useState(null);
+  const setNotice = (text) => setNoticeState(text ? { text, id: Date.now() } : null);
 
   const upiId = shop?.upiId || DEFAULT_UPI_ID;
   const upiQrUrl = shop?.upiQrUrl || DEFAULT_UPI_QR;
@@ -85,9 +91,47 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   };
 
   useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNoticeState(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    adminApi
+      .qrOrdering()
+      .then((res) => setQrOrdering(res.enabled !== false))
+      .catch(() => {});
+  }, []);
+
+  useCafeEvents((event) => {
+    if (typeof event.payload?.enabled === 'boolean') setQrOrdering(event.payload.enabled);
+  }, ['ordering.updated']);
+
+  const toggleQrOrdering = async () => {
+    if (qrOrdering == null) return;
+    const next = !qrOrdering;
+    if (
+      !next &&
+      !window.confirm("Pause the order app? Customers won't be able to place orders until you turn it back on.")
+    ) {
+      return;
+    }
+    setQrOrderingBusy(true);
+    try {
+      const res = await adminApi.setQrOrdering(next);
+      setQrOrdering(res.enabled);
+      setNotice(res.enabled ? 'Order app is taking orders' : 'Order app paused');
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not update the order app');
+    } finally {
+      setQrOrderingBusy(false);
+    }
+  };
 
   useLiveRefresh(load, {
     types: [
@@ -146,6 +190,16 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     return rows;
   }, [categories, q]);
 
+  const productGroups = useMemo(() => {
+    const groups = [];
+    for (const item of products) {
+      const last = groups[groups.length - 1];
+      if (last && last.name === item.categoryName) last.items.push(item);
+      else groups.push({ name: item.categoryName, items: [item] });
+    }
+    return groups;
+  }, [products]);
+
   /** Enter on an exact item number (or a single result) adds it, so staff can key in orders by number. */
   const onSearchKeyDown = (e) => {
     if (e.key !== 'Enter') return;
@@ -189,11 +243,18 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     return [...groups.values()];
   }, [floorTables]);
 
-  /** Open tabs whose table number has no active table tile (e.g. table since deactivated). */
-  const unmappedTabs = useMemo(() => {
-    const shown = new Set(floorTables.filter((t) => t.session).map((t) => t.session.id));
-    return openTabs.filter((tab) => !shown.has(tab.id));
-  }, [floorTables, openTabs]);
+  const pendingTable = useMemo(
+    () => (pendingTableId ? floorTables.find((t) => t.id === pendingTableId) || null : null),
+    [floorTables, pendingTableId],
+  );
+
+  useEffect(() => {
+    if (!pendingTable?.session) return;
+    setSelectedTabId(pendingTable.session.id);
+    setPendingTableId('');
+  }, [pendingTable?.session?.id]);
+
+  const hasTarget = !!selectedTabId || !!pendingTable;
 
   const freeCount = floorTables.filter((t) => !t.session).length;
 
@@ -213,8 +274,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const stagingPreview = useMemo(() => calcPreview(cart, 0), [cart]);
 
   const addToCart = (item) => {
-    if (mode === 'dine_in' && !selectedTabId) {
-      onError?.('Open or select a table tab first');
+    if (mode === 'dine_in' && !hasTarget) {
+      onError?.('Select a table first');
       return;
     }
     setCart((prev) => {
@@ -242,6 +303,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   const selectTab = (sessionId) => {
     setSelectedTabId(sessionId);
+    setPendingTableId('');
     setMergeIntoId('');
     setCart([]);
   };
@@ -252,33 +314,14 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
       selectTab(table.session.id);
       return;
     }
-    openTableTab(table);
-  };
-
-  const openTableTab = async (table) => {
-    setBusy(true);
+    selectTab('');
+    setPendingTableId(table.id);
     setNotice('');
-    try {
-      const res = await adminApi.billingOpenTab({
-        tableId: table.id,
-        customerName: customerName.trim() || null,
-        customerPhone: customerPhone.trim() || null,
-      });
-      setMergeIntoId('');
-      setSelectedTabId(res.session.id);
-      setCart([]);
-      setNotice(`${table.label} opened`);
-      await load();
-    } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Could not open tab');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const addCartToTab = async () => {
-    if (!selectedTabId) {
-      onError?.('Select an open tab first');
+    if (!hasTarget) {
+      onError?.('Select a table first');
       return;
     }
     if (!cart.length) {
@@ -288,7 +331,18 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setBusy(true);
     setNotice('');
     try {
-      const res = await adminApi.billingAddItems(selectedTabId, {
+      let tabId = selectedTabId;
+      if (!tabId) {
+        const opened = await adminApi.billingOpenTab({
+          tableId: pendingTable.id,
+          customerName: customerName.trim() || null,
+          customerPhone: customerPhone.trim() || null,
+        });
+        tabId = opened.session.id;
+        setSelectedTabId(tabId);
+        setPendingTableId('');
+      }
+      const res = await adminApi.billingAddItems(tabId, {
         customerName: customerName.trim() || null,
         customerPhone: customerPhone.trim() || null,
         items: cart.map((l) => ({
@@ -307,10 +361,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
         return [res.session, ...next];
       });
       setSelectedTabId(res.session.id);
-      setNotice(`Added to ${tabName(res.session)}`);
+      setNotice(`Sent to kitchen · ${tabName(res.session)}`);
       await load();
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Could not add items');
+      onError?.(err instanceof Error ? err.message : 'Could not send to kitchen');
     } finally {
       setBusy(false);
     }
@@ -378,6 +432,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setCustomerPhone('');
     setUpiRef('');
     setSelectedTabId('');
+    setPendingTableId('');
     setMergeIntoId('');
     setShowUpiPay(false);
     setCopiedUpi(false);
@@ -451,32 +506,108 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     }
   };
 
+  const productPicker = (
+    <>
+      <div className="toolbar-row">
+        <label className="billing-search">
+          <Search size={16} />
+          <input
+            type="search"
+            placeholder="Item no. or name, Enter to add…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={onSearchKeyDown}
+          />
+        </label>
+      </div>
+      <div className="billing-product-list">
+        {productGroups.map((group) => (
+          <section key={group.name} className="billing-product-cat">
+            <h4>
+              {group.name} <span>{group.items.length}</span>
+            </h4>
+            <div className="billing-product-grid">
+              {group.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="billing-product"
+                  title={`${item.name} · ${money(item.price)}`}
+                  onClick={() => addToCart(item)}
+                >
+                  <span className="billing-product-name">
+                    {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
+                    {item.name}
+                  </span>
+                  <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
+                    {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
+                    {money(item.price)}
+                  </strong>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+        {!products.length ? (
+          <div className="empty-state">{q.trim() ? 'No item matches that search.' : 'No priced menu items. Add prices under Menu.'}</div>
+        ) : null}
+      </div>
+    </>
+  );
+
   return (
     <section className="page-section billing-pos">
       <div className="billing-topbar">
         <h2>Counter POS</h2>
-        <div className="billing-mode-toggle" role="tablist" aria-label="Sale mode">
-          <button
-            type="button"
-            className={`btn ${mode === 'takeaway' ? 'btn-dark' : 'btn-outline'}`}
-            onClick={() => {
-              setMode('takeaway');
-              setSelectedTabId('');
-            }}
-          >
-            Takeaway
-          </button>
-          <button
-            type="button"
-            className={`btn ${mode === 'dine_in' ? 'btn-dark' : 'btn-outline'}`}
-            onClick={() => setMode('dine_in')}
-          >
-            Dine-in
-          </button>
+        <div className="billing-topbar-actions">
+          <div className="billing-mode-toggle" role="tablist" aria-label="Sale mode">
+            <button
+              type="button"
+              className={`btn ${mode === 'takeaway' ? 'btn-dark' : 'btn-outline'}`}
+              onClick={() => {
+                setMode('takeaway');
+                setSelectedTabId('');
+                setPendingTableId('');
+              }}
+            >
+              Takeaway
+            </button>
+            <button
+              type="button"
+              className={`btn ${mode === 'dine_in' ? 'btn-dark' : 'btn-outline'}`}
+              onClick={() => setMode('dine_in')}
+            >
+              Dine-in
+            </button>
+          </div>
+          <div className={`order-app-toggle ${qrOrdering === false ? 'paused' : ''}`}>
+            <span>
+              <strong>Order app</strong>
+              <small>{qrOrdering == null ? '…' : qrOrdering ? 'Taking orders' : 'Paused'}</small>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={qrOrdering === true}
+              aria-label="Accept orders from the order app"
+              className={`order-app-switch ${qrOrdering ? 'on' : ''}`}
+              disabled={qrOrdering == null || qrOrderingBusy}
+              onClick={toggleQrOrdering}
+            >
+              <i />
+            </button>
+          </div>
         </div>
       </div>
 
-      {notice ? <div className="success-box">{notice}</div> : null}
+      {notice
+        ? createPortal(
+            <div key={notice.id} className="billing-toast" role="status" aria-live="polite">
+              {notice.text}
+            </div>,
+            document.body,
+          )
+        : null}
 
       {mode === 'dine_in' ? (
         <div className="panel billing-tables-strip">
@@ -502,7 +633,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                     {group.tables.map((t) => {
                       const isBusy = !!t.session;
                       const isBill = t.status === 'bill_requested';
-                      const isActive = isBusy && t.session.id === selectedTabId;
+                      const isActive = isBusy ? t.session.id === selectedTabId : t.id === pendingTableId;
                       return (
                         <button
                           key={t.id}
@@ -510,8 +641,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                           className={`billing-table-sq ${isBusy ? 'is-busy' : 'is-free'}${isActive ? ' active' : ''}${isBill ? ' is-bill' : ''}`}
                           disabled={busy && !isBusy}
                           aria-pressed={isActive}
-                          aria-label={`${t.label}, ${isBusy ? `occupied, ${money(t.session.billTotal)}` : 'free, tap to open a tab'}${isBill ? ', bill requested' : ''}${t.waiterCallAt ? ', calling staff' : ''}`}
-                          title={isBusy ? `${t.label} · ${t.session.coverCount || 1} pax` : `${t.label} · tap to open tab`}
+                          aria-label={`${t.label}, ${isBusy ? `occupied, ${money(t.session.billTotal)}` : 'free'}${isBill ? ', bill requested' : ''}${t.waiterCallAt ? ', calling staff' : ''}`}
+                          title={isBusy ? `${t.label} · ${t.session.coverCount || 1} pax` : `${t.label} · free`}
                           onClick={() => onTableTap(t)}
                         >
                           <strong>{t.label}</strong>
@@ -526,23 +657,6 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               ))}
             </div>
           )}
-
-          {unmappedTabs.length ? (
-            <div className="billing-tabs-list">
-              {unmappedTabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`billing-tab-chip ${selectedTabId === tab.id ? 'active' : ''}`}
-                  onClick={() => selectTab(tab.id)}
-                >
-                  <strong>{tabName(tab)}</strong>
-                  <span>{money(tab.billTotal)}</span>
-                  <em>{tab.status === 'bill_requested' ? 'Bill requested' : 'Open'}</em>
-                </button>
-              ))}
-            </div>
-          ) : null}
 
           {selectedTab ? (
             <div className="billing-tab-actions">
@@ -589,94 +703,16 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
         <div className="billing-shelf panel">
           {mode === 'dine_in' ? (
             <div className="billing-tabs-block">
-              {selectedTabId ? (
-                <>
-                  <div className="toolbar-row">
-                    <label className="billing-search">
-                      <Search size={16} />
-                      <input
-                        type="search"
-                        placeholder="Item no. or name, Enter to add…"
-                        value={q}
-                        onChange={(e) => setQ(e.target.value)}
-                        onKeyDown={onSearchKeyDown}
-                      />
-                    </label>
-                  </div>
-                  <div className="billing-product-grid">
-                    {products.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="billing-product"
-                        onClick={() => addToCart(item)}
-                      >
-                        <span className="billing-product-name">
-                          {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
-                          {item.name}
-                        </span>
-                        <span className="billing-product-meta">{item.categoryName}</span>
-                        <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
-                          {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
-                          {money(item.price)}
-                        </strong>
-                        <Plus size={14} className="billing-product-add" />
-                      </button>
-                    ))}
-                    {!products.length ? (
-                      <div className="empty-state" style={{ gridColumn: '1 / -1' }}>
-                        No priced menu items. Add prices under Menu.
-                      </div>
-                    ) : null}
-                  </div>
-                </>
+              {hasTarget ? (
+                productPicker
               ) : (
                 <div className="empty-state" style={{ padding: 24 }}>
-                  Tap a table above to open or select its tab, then add items here.
+                  Tap a table above to see its bill and add items.
                 </div>
               )}
             </div>
           ) : (
-            <>
-              <div className="toolbar-row">
-                <label className="billing-search">
-                  <Search size={16} />
-                  <input
-                    type="search"
-                    placeholder="Item no. or name, Enter to add…"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    onKeyDown={onSearchKeyDown}
-                  />
-                </label>
-              </div>
-              <div className="billing-product-grid">
-                {products.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="billing-product"
-                    onClick={() => addToCart(item)}
-                  >
-                    <span className="billing-product-name">
-                      {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
-                      {item.name}
-                    </span>
-                    <span className="billing-product-meta">{item.categoryName}</span>
-                    <strong className={item.happyHourPercent ? 'billing-hh-price' : undefined}>
-                          {item.happyHourPercent ? <s>{money(item.basePrice)}</s> : null}
-                          {money(item.price)}
-                        </strong>
-                    <Plus size={14} className="billing-product-add" />
-                  </button>
-                ))}
-                {!products.length ? (
-                  <div className="empty-state" style={{ gridColumn: '1 / -1' }}>
-                    No priced menu items. Add prices under Menu.
-                  </div>
-                ) : null}
-              </div>
-            </>
+            productPicker
           )}
         </div>
 
@@ -684,7 +720,15 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           <header className="billing-cart-head">
             <ShoppingBag size={18} />
             <div>
-              <strong>{mode === 'takeaway' ? 'Takeaway cart' : 'Tab bill'}</strong>
+              <strong>
+                {mode === 'takeaway'
+                  ? 'Takeaway cart'
+                  : selectedTab
+                    ? `${tabName(selectedTab)} bill`
+                    : pendingTable
+                      ? `${pendingTable.label} bill`
+                      : 'Tab bill'}
+              </strong>
               <span className="muted">
                 {activeLines.length} line{activeLines.length === 1 ? '' : 's'}
               </span>
@@ -746,7 +790,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                 disabled={busy}
                 onClick={addCartToTab}
               >
-                Add to tab
+                Send to kitchen
               </button>
             </div>
           ) : null}
@@ -781,9 +825,11 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               <li className="billing-cart-empty">
                 {mode === 'takeaway'
                   ? 'Tap items to build the cart.'
-                  : selectedTabId
-                    ? 'Tab is empty — add items from the menu.'
-                    : 'Tap a table to open or select its tab.'}
+                  : pendingTable
+                    ? `${pendingTable.label} is free. Add items, then Send to kitchen to seat it.`
+                    : selectedTabId
+                      ? 'Tab is empty, add items from the menu.'
+                      : 'Tap a table to see its bill.'}
               </li>
             ) : null}
           </ul>

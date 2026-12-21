@@ -78,6 +78,9 @@
   }
 
   let soldOut = new Set();
+  /** Staff can pause the order app from the admin Billing page. */
+  let orderingOpen = true;
+  const ORDERING_PAUSED_MSG = 'Online ordering is paused right now. Please order at the counter or ask our staff.';
   const API = window.GVC_API;
   const ADDONS = window.ADDONS_BY_CAT || {};
 
@@ -328,7 +331,7 @@
     }
   }
 
-  /* ---------------- phone OTP (before online prepay) ---------------- */
+  /* ---------------- phone OTP (before any order reaches the kitchen) ---------------- */
   const OTP = window.GVC_OTP;
   const RESEND_AFTER_S = 30;
 
@@ -355,7 +358,7 @@
     openSheet(`<h3>Verify your number</h3>
       <p>Enter the 6-digit code we sent to <b>+91 ${esc(phone10)}</b>. You only need to do this once on this phone.</p>
       <input class="input otp-input" id="otp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="6-digit code">
-      <button type="button" class="cta live" id="otp-go" style="justify-content:center;margin-top:16px">Verify &amp; continue to pay</button>
+      <button type="button" class="cta live" id="otp-go" style="justify-content:center;margin-top:16px">${needsPrepay() ? 'Verify &amp; continue to pay' : 'Verify &amp; place order'}</button>
       <div class="otp-links"><button type="button" class="link-btn" id="otp-resend" disabled></button><button type="button" class="link-btn" id="otp-change">Change number</button></div>`, (ov) => {
       const input = $('#otp-code', ov);
       const go = $('#otp-go', ov);
@@ -435,6 +438,16 @@
     try {
       const data = await API.soldOut();
       soldOut = new Set(data.keys || []);
+    } catch (e) { /* keep last known */ }
+  }
+
+  async function refreshOrdering() {
+    if (!API || !API.ordering) return;
+    try {
+      const data = await API.ordering();
+      const was = orderingOpen;
+      orderingOpen = data.enabled !== false;
+      if (was !== orderingOpen) window.dispatchEvent(new CustomEvent('gvc:ordering'));
     } catch (e) { /* keep last known */ }
   }
 
@@ -987,6 +1000,7 @@
   const backBtn = `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>`;
   const brand = `<span class="brand"><img class="brand-logo" src="img/logo.jpg" alt="${esc(C.name)}"></span>`;
   const callBtn = () =>
+    !(S.tableLocked && S.table) ? '' :
     `<button class="icon-btn call-btn${pendingCall() ? ' pending' : ''}" data-act="call" type="button">${I.bell}<span>Call waiter</span></button>`;
 
   /* =================================================================
@@ -1146,11 +1160,10 @@
      MENU
   ================================================================= */
   const MENU_GROUPS = [
-    { id: 'pizzas', name: 'Pizzas', cats: ['pizza', 'thin-crust-pizzas'] },
     { id: 'starters', name: 'Starters', cats: ['my-start-off', 'momos'] },
-    { id: 'mains', name: 'Main Course', cats: ['burgers', 'sandwich', 'pasta'] },
-    { id: 'drinks', name: 'Drinks', cats: ['coffee', 'tea', 'iced-tea-coffee', 'lemonades', 'ice-cream-shakes', 'thick-shakes-smoothies'] },
-    { id: 'dessert', name: 'Dessert', cats: ['sweet-endings'] },
+    { id: 'mains', name: 'Main Course', cats: ['pizza', 'thin-crust-pizzas', 'pasta', 'burgers', 'sandwich'] },
+    { id: 'dessert', name: 'Desserts', cats: ['sweet-endings'] },
+    { id: 'drinks', name: 'Drinks', cats: ['coffee', 'tea', 'iced-tea-coffee', 'thirst-quenchers', 'lemonades', 'ice-cream-shakes', 'thick-shakes-smoothies'] },
   ];
 
   /** Admin categories folded into the menu's display groups; unknown categories get their own group at the end. */
@@ -1167,16 +1180,15 @@
 
   function pageMenu() {
     const groups = menuGroups();
-    const cats = groups.map((g, i) => `<button class="chip${i === 0 ? ' on' : ''}" data-cat="${g.id}">${g.name}</button>`).join('');
     const el = mount(
       `${topbar(brand, '', tableChipHtml() + callBtn())}
        <div class="menu-hero"><h1 class="title">What are you <em>craving?</em></h1></div>
        <div id="hh-slot">${happyBannerHtml()}</div>
        <label class="search">${I.search}<input id="q" type="search" placeholder="Search coffee, pizza, brownie\u2026" autocomplete="off"></label>
-       <div class="chips" id="chips">${cats}</div>
        <div id="list"></div>
        <div style="height:${cartCount() ? 170 : 100}px"></div>`,
-      cartCount() ? `<div class="dock with-nav">${cartBar()}</div>` : '',
+      (cartCount() ? `<div class="dock with-nav">${cartBar()}</div>` : '') +
+        `<button type="button" class="menu-fab" data-menu-fab aria-label="Browse menu categories">${I.menu}<span>Menu</span></button>`,
       { nav: 'menu' }
     );
 
@@ -1208,7 +1220,7 @@
           if (items) subs.push({ c, items });
         });
         if (!subs.length) return;
-        const body = subs.map(({ c, items }) => (g.cats.length > 1 ? `<h3 class="sub-head">${esc(c.name)}</h3>` : '') + items).join('');
+        const body = subs.map(({ c, items }) => (g.cats.length > 1 ? `<h3 class="sub-head" id="cat-${c.id}">${esc(c.name)}</h3>` : '') + items).join('');
         html += `<div class="section" data-sec="${g.id}"><h2 id="sec-${g.id}">${g.name}</h2>${body}</div>`;
       });
       list.innerHTML = html || `<div class="empty"><div class="big">\uD83E\uDD14</div>Nothing matches "${esc(q)}".<br>Try another word.</div>`;
@@ -1221,14 +1233,31 @@
 
     $('#q', el).addEventListener('input', e => renderList(e.target.value));
 
+    const catCount = (c) => (c.id === 'pizza' ? P.presets.length : MENU.filter((m) => m.cat === c.id).length);
+    const jumpTo = (target) => {
+      $('#q', el).value = ''; renderList('');
+      const h = $(target, el);
+      if (h) el.scrollTo({ top: h.offsetTop - 92, behavior: 'smooth' });
+    };
+    function openCategorySheet() {
+      const rows = groups.map((g) => `
+        <div class="cat-sheet-group">
+          <div class="label">${esc(g.name)}</div>
+          ${g.cats.map((c) => `<button type="button" class="cat-sheet-row" data-jump="${g.cats.length > 1 ? '#cat-' + c.id : '#sec-' + g.id}">
+            <span>${esc(c.name)}</span><b>${catCount(c)}</b></button>`).join('')}
+        </div>`).join('');
+      openSheet(`<h3>Menu</h3><div class="cat-sheet">${rows}</div>`, (ov) => {
+        ov.addEventListener('click', (e) => {
+          const row = e.target.closest('[data-jump]');
+          if (!row) return;
+          closeOverlay();
+          jumpTo(row.dataset.jump);
+        });
+      });
+    }
+
     el.parentNode.addEventListener('click', e => {
-      const chip = e.target.closest('[data-cat]');
-      if (chip) {
-        $('#q', el).value = ''; renderList('');
-        const h = $('#sec-' + chip.dataset.cat, el);
-        if (h) el.scrollTo({ top: h.offsetTop - 112, behavior: 'smooth' });
-        return;
-      }
+      if (e.target.closest('[data-menu-fab]')) return openCategorySheet();
       const act = e.target.closest('[data-act]');
       if (act) return handleAct(act.dataset.act);
       if (e.target.closest('[data-build]')) return go('/build');
@@ -1245,15 +1274,6 @@
         if (m && (ADDONS[m.cat] || []).length) openCustomise(m.id);
       }
     });
-
-    // scroll spy for chips
-    const chipsEl = $('#chips', el);
-    const spy = () => {
-      let cur = groups.length ? groups[0].id : '';
-      groups.forEach(g => { const h = $('#sec-' + g.id, el); if (h && h.offsetTop - 130 <= el.scrollTop) cur = g.id; });
-      $$('.chip', chipsEl).forEach(ch => ch.classList.toggle('on', ch.dataset.cat === cur));
-    };
-    el.addEventListener('scroll', spy, { passive: true });
   }
 
   function lineKeyForMenuId(id) {
@@ -1682,6 +1702,19 @@
     const sugBtnHtml = (i) => `<button type="button" class="sug-btn" data-note-open="${i}">${I.plus}<span>Add instructions</span></button>`;
     const sugInputHtml = (l, i) => `<input class="input sug-input" data-note="${i}" maxlength="140" enterkeyhint="done" placeholder="e.g. less sugar, extra hot, no onion" aria-label="Instructions for ${esc(l.name)}" value="${esc(l.note || '')}">`;
 
+    function placeCtaHtml() {
+      return orderingOpen
+        ? `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : modeChosen() && needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`
+        : `<button class="cta" id="place"><span>Ordering paused · order at the counter</span></button>`;
+    }
+
+    function onOrderingChange() {
+      if (!el.isConnected) return window.removeEventListener('gvc:ordering', onOrderingChange);
+      const btn = dock && $('#place', dock);
+      if (btn) btn.outerHTML = placeCtaHtml();
+    }
+    window.addEventListener('gvc:ordering', onOrderingChange);
+
     function draw() {
       if (!S.cart.length) {
         const tickets = ongoingTickets();
@@ -1763,7 +1796,7 @@
       } else {
         dock.className = 'dock with-nav sticky-cta';
       }
-      dock.innerHTML = `<button class="cta live" id="place"><span>${S.mode === 'dine' && S.table ? 'Add to table tab' : modeChosen() && needsPrepay() ? 'Pay & place order' : 'Place order'}</span><span class="r">${money(cartTotal())}</span></button>`;
+      dock.innerHTML = placeCtaHtml();
       startUpsellMarquee();
       if (modeChosen() && needsPrepay()) {
         if (OTP) OTP.load().catch(() => {});
@@ -1844,6 +1877,11 @@
     function keep(fn) { const top = el.scrollTop; fn(); el.scrollTop = top; }
 
     async function place() {
+      if (!orderingOpen) {
+        await refreshOrdering();
+        if (!orderingOpen) { toast(ORDERING_PAUSED_MSG, { ms: 4000 }); return; }
+        keep(draw);
+      }
       if (S.tableLocked && S.table) S.mode = 'dine';
       if (!modeChosen()) return openModeSheet(() => { keep(draw); place(); });
       const bad = [];
@@ -1879,11 +1917,8 @@
       }
       const btn = $('#place', el);
       const prepay = needsPrepay();
-      let phoneToken = null;
-      if (prepay) {
-        phoneToken = OTP ? await OTP.verifiedToken(digits).catch(() => null) : null;
-        if (!phoneToken) return verifyPhone(digits, btn, () => place());
-      }
+      const phoneToken = OTP ? await OTP.verifiedToken(digits).catch(() => null) : null;
+      if (!phoneToken) return verifyPhone(digits, btn, () => place());
 
       if (btn) { btn.disabled = true; btn.classList.add('busy'); }
 
@@ -1927,7 +1962,7 @@
           }
           data = await verifyPaid(resp);
         } else {
-          data = await API.createOrder(payload);
+          data = await API.createOrder(payload, phoneToken);
         }
         const order = acceptPlacedOrder(data, S.cart.map((l) => Object.assign({}, l)));
         S.cart = [];
@@ -1950,6 +1985,12 @@
           await OTP.signOut();
           toast('Please verify your number again');
           return verifyPhone(digits, btn, () => place());
+        }
+        if (err && err.body && err.body.orderingPaused) {
+          orderingOpen = false;
+          toast(ORDERING_PAUSED_MSG, { ms: 4000 });
+          keep(draw);
+          return;
         }
         if (err && err.status === 409 && err.body && err.body.soldOut) {
           err.body.soldOut.forEach((k) => soldOut.add(k));
@@ -2281,6 +2322,7 @@
     // Poll kitchen status / sold-out every ~3s
     if (tickCount % 3 === 0) {
       if (tick) tick();
+      refreshOrdering();
       refreshSoldOut().then(() => {
         if ((location.hash || '#/menu').startsWith('#/menu') || location.hash === '' || location.hash === '#/') {
           /* menu re-render happens on next navigation; soft refresh badges only */
@@ -2323,7 +2365,7 @@
   });
   window.addEventListener('hashchange', route);
   Pizza.ensureDefs();
-  Promise.all([window.GVC_MENU_READY, refreshSoldOut(), refreshHappyHour()]).finally(() => {
+  Promise.all([window.GVC_MENU_READY, refreshSoldOut(), refreshOrdering(), refreshHappyHour()]).finally(() => {
     route();
     resumePendingPayment();
   });

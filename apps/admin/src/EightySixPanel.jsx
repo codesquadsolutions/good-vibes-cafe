@@ -125,11 +125,11 @@ export default function EightySixPanel({ onError }) {
         <header className="eighty-six-board-head">
           <div>
             <h2>All menu items</h2>
-            <p>Tap an item to mark it out of stock or back in stock.</p>
+            <p>Switch an item on to mark it out of stock, off to bring it back.</p>
           </div>
           <input
             type="search"
-            className="eighty-six-search"
+            className="input eighty-six-search"
             placeholder="Search name or item no.…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -148,31 +148,34 @@ export default function EightySixPanel({ onError }) {
             {grouped.map((group) => (
               <section key={group.id} className="eighty-six-group">
                 <h3>{group.name}</h3>
-                <div className="eighty-six-list">
+                <ul className="oos-list">
                   {group.items.map((item) => {
                     const held = item.available === false;
                     return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`eighty-six-item ${held ? 'held' : ''}`}
-                        disabled={savingId === item.id}
-                        onClick={() => toggleAvailable(item)}
-                      >
-                        <span>
-                          {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
-                          {item.name}
+                      <li key={item.id} className={`oos-row ${held ? 'held' : ''}`}>
+                        <span className="oos-code">{item.code ?? '—'}</span>
+                        <div className="oos-main">
+                          <strong>{item.name}</strong>
                           {item.price != null ? (
-                            <em className="eighty-six-price">
-                              ₹{Number(item.price).toLocaleString('en-IN')}
-                            </em>
+                            <span>₹{Number(item.price).toLocaleString('en-IN')}</span>
                           ) : null}
-                        </span>
-                        <strong>{held ? 'Out of stock' : 'In stock'}</strong>
-                      </button>
+                        </div>
+                        <span className="oos-state">{held ? 'Out of stock' : 'In stock'}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={held}
+                          aria-label={`Out of stock: ${item.name}`}
+                          className={`oos-switch ${held ? 'on' : ''}`}
+                          disabled={savingId === item.id}
+                          onClick={() => toggleAvailable(item)}
+                        >
+                          <i />
+                        </button>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               </section>
             ))}
           </div>

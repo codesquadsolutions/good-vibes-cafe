@@ -7,6 +7,7 @@ import {
   cafeToday,
   ensureDineSession,
   nextFoodOrderNumber,
+  serializeFoodOrder,
   serializeTableSession,
   sessionInclude,
   startOfCafeDayUtc,
@@ -27,7 +28,9 @@ import { publishCafeEvent } from '../lib/events';
 import { applyHappyHourPrice, happyHourFor, loadLiveHappyHours, priceLineForHappyHour } from '../lib/pricing';
 import { deductStockForOrder, isOutOfStock, reverseStockForOrders } from '../lib/stock';
 import { lookupMenuRows, outOfStockRows, stockUsesFor } from '../lib/orderLines';
-import type { AuthedRequest } from '../middleware/auth';
+import { requireMenuAccess, type AuthedRequest } from '../middleware/auth';
+import { writeAudit } from '../lib/audit';
+import { isQrOrderingEnabled, setQrOrderingEnabled } from '../lib/settings';
 
 const router = Router();
 
@@ -192,6 +195,30 @@ function lowStockEvents(items: Array<{ id: string; name: string; onHand: number;
 
 router.get('/shop', (_req, res) => {
   res.json({ shop: shopConfig() });
+});
+
+router.get('/ordering', async (_req, res, next) => {
+  try {
+    res.json({ enabled: await isQrOrderingEnabled() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/ordering', requireMenuAccess('billing'), async (req: AuthedRequest, res, next) => {
+  try {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    await setQrOrderingEnabled(enabled);
+    await writeAudit({
+      actor: req.admin,
+      action: enabled ? 'resumed' : 'paused',
+      entity: 'qr_ordering',
+    });
+    publishCafeEvent('ordering.updated', { enabled });
+    res.json({ enabled });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get('/menu', async (_req, res, next) => {
@@ -586,7 +613,12 @@ router.post('/sessions/:id/items', async (req: AuthedRequest, res, next) => {
     });
 
     sessionEvent(session.updated.id, 'round');
-    publishCafeEvent('order.created', { orderId: session.orderId, source: 'pos' });
+    const sentOrder = session.updated.orders.find((o) => o.id === session.orderId);
+    publishCafeEvent('order.created', {
+      orderId: session.orderId,
+      order: sentOrder ? serializeFoodOrder(sentOrder) : undefined,
+      source: 'pos',
+    });
     lowStockEvents(session.lowStock);
     res.status(201).json({ session: serializeTableSession(session.updated) });
   } catch (err) {
