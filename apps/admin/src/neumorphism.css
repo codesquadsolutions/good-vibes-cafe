@@ -407,7 +407,6 @@ button.kpi-chip.active,
 }
 
 .filter-chip,
-.menu-page .menu-tab,
 .floor-space-chip,
 .billing-tip-chip,
 .check-pill,
@@ -421,7 +420,6 @@ button.kpi-chip.active,
 }
 
 .filter-chip:hover,
-.menu-page .menu-tab:hover,
 .floor-space-chip:hover,
 .billing-tip-chip:hover {
   border-color: transparent;
@@ -429,7 +427,6 @@ button.kpi-chip.active,
 }
 
 .filter-chip.active,
-.menu-page .menu-tab.active,
 .floor-space-chip.active,
 .billing-tip-chip.active,
 .bookings-pending-btn.is-active,

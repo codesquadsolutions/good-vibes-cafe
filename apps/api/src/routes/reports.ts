@@ -3,7 +3,7 @@ import { FoodOrderStatus, PaymentMethod, TableSessionStatus } from '@prisma/clie
 import { prisma } from '../lib/prisma';
 import { requireMenuAccess } from '../middleware/auth';
 import { cafeToday, startOfCafeDayUtc } from '../lib/foodOrders';
-import { nowIstParts } from '../lib/time';
+import { istMonthBounds, nowIstParts } from '../lib/time';
 import { isLowStock } from '../lib/stock';
 import { buildMonthlyGstPack, GST_PACK_FILES, GstPackFile } from '../lib/gstPack';
 
@@ -169,6 +169,251 @@ router.get('/reports', requireMenuAccess('reports'), async (req, res, next) => {
         total: o.total,
         cancelledAt: o.cancelledAt?.toISOString() ?? null,
       })),
+      lowStock: stock
+        .filter((s) => isLowStock(s))
+        .map((s) => ({ id: s.id, name: s.name, unit: s.unit, onHand: s.onHand, reorderLevel: s.reorderLevel })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const SLOW_WINDOW_DAYS = 14;
+
+/** Placeholder numbers staff type when the guest won't share one. */
+function realGuestPhone(raw: string | null) {
+  const digits = String(raw || '').replace(/\D/g, '').slice(-10);
+  if (digits.length !== 10 || /^(\d)\1{9}$/.test(digits)) return null;
+  return digits;
+}
+
+async function salesBetween(start: Date, end: Date) {
+  const [paid, voided, cancelled, ready] = await Promise.all([
+    prisma.tableSession.findMany({
+      where: {
+        status: { in: [TableSessionStatus.PAID, TableSessionStatus.CLOSED] },
+        paidAt: { gte: start, lt: end },
+      },
+      select: {
+        payableTotal: true,
+        discountAmount: true,
+        coverCount: true,
+        saleKind: true,
+        customerPhone: true,
+        paidAt: true,
+        createdAt: true,
+        orders: {
+          select: {
+            status: true,
+            items: { select: { name: true, quantity: true, lineTotal: true, unitPrice: true, meta: true } },
+          },
+        },
+      },
+    }),
+    prisma.tableSession.aggregate({
+      where: { status: TableSessionStatus.VOIDED, voidedAt: { gte: start, lt: end } },
+      _count: { _all: true },
+      _sum: { payableTotal: true },
+    }),
+    prisma.foodOrder.aggregate({
+      where: { status: FoodOrderStatus.CANCELLED, cancelledAt: { gte: start, lt: end } },
+      _count: { _all: true },
+      _sum: { total: true },
+    }),
+    prisma.foodOrder.findMany({
+      where: { createdAt: { gte: start, lt: end }, readyAt: { not: null } },
+      select: { createdAt: true, readyAt: true },
+    }),
+  ]);
+
+  const byHour = Array.from({ length: 24 }, () => 0);
+  const items = new Map<string, { name: string; qty: number; revenue: number }>();
+  const phones = new Set<string>();
+  let revenue = 0;
+  let discounts = 0;
+  let covers = 0;
+  let dineIn = 0;
+  let takeaway = 0;
+  let happyHourGiven = 0;
+
+  for (const s of paid) {
+    const amount = s.payableTotal || 0;
+    revenue += amount;
+    discounts += s.discountAmount || 0;
+    covers += s.coverCount || 0;
+    if (s.saleKind === 'TAKEAWAY') takeaway += amount;
+    else dineIn += amount;
+    byHour[nowIstParts(s.paidAt || s.createdAt).hour] += amount;
+    const phone = realGuestPhone(s.customerPhone);
+    if (phone) phones.add(phone);
+
+    for (const order of s.orders) {
+      if (order.status === FoodOrderStatus.CANCELLED) continue;
+      for (const item of order.items) {
+        const key = item.name.trim().toLowerCase();
+        const row = items.get(key) || { name: item.name.trim(), qty: 0, revenue: 0 };
+        row.qty += item.quantity;
+        row.revenue += item.lineTotal;
+        items.set(key, row);
+        const original = (item.meta as HappyHourMeta | null)?.happyHour?.originalPrice;
+        if (typeof original === 'number' && original > item.unitPrice) {
+          happyHourGiven += (original - item.unitPrice) * item.quantity;
+        }
+      }
+    }
+  }
+
+  const prep = ready
+    .map((o) => (o.readyAt!.getTime() - o.createdAt.getTime()) / 60000)
+    .filter((m) => m >= 0 && m < 240);
+
+  return {
+    revenue,
+    bills: paid.length,
+    avgBill: paid.length ? Math.round(revenue / paid.length) : 0,
+    covers,
+    perCover: covers ? Math.round(dineIn / covers) : 0,
+    discounts,
+    happyHourGiven,
+    dineIn,
+    takeaway,
+    voids: voided._count._all,
+    voidValue: voided._sum.payableTotal || 0,
+    cancelledOrders: cancelled._count._all,
+    cancelledValue: cancelled._sum.total || 0,
+    avgPrepMinutes: prep.length ? Math.round((prep.reduce((a, b) => a + b, 0) / prep.length) * 10) / 10 : null,
+    byHour,
+    items,
+    phones,
+  };
+}
+
+router.get('/insights', requireMenuAccess('today'), async (req, res, next) => {
+  try {
+    const { from, to, start, end } = parseRange(req.query as Record<string, unknown>);
+    const spanDays = Math.round((end.getTime() - start.getTime()) / DAY_MS);
+    if (spanDays > 370) {
+      return res.status(400).json({ error: 'Pick a range of a year or less' });
+    }
+
+    // A single day is compared with the same weekday last week, a calendar month with the month before,
+    // and any other range with the period just before it. Live ranges stop at the same point in time.
+    const now = new Date();
+    const live = end.getTime() > now.getTime();
+    const currentEnd = live ? now : end;
+    const [fy, fm, fd] = from.split('-').map(Number);
+    const wholeMonth = fd === 1 && to === istMonthBounds(fy, fm).to;
+    let compareStart: Date;
+    let compareEnd: Date;
+    if (wholeMonth) {
+      const prior = istMonthBounds(fm === 1 ? fy - 1 : fy, fm === 1 ? 12 : fm - 1);
+      compareStart = prior.start;
+      compareEnd = new Date(
+        Math.min(prior.start.getTime() + (currentEnd.getTime() - start.getTime()), prior.endExclusive.getTime()),
+      );
+    } else {
+      const shiftDays = spanDays === 1 ? 7 : spanDays;
+      compareStart = new Date(start.getTime() - shiftDays * DAY_MS);
+      compareEnd = new Date(currentEnd.getTime() - shiftDays * DAY_MS);
+    }
+
+    const slowEnd = currentEnd;
+    const slowStart = new Date(startOfCafeDayUtc(to).getTime() + DAY_MS - SLOW_WINDOW_DAYS * DAY_MS);
+
+    const [current, previous, menuItems, recentSales, stock] = await Promise.all([
+      salesBetween(start, currentEnd),
+      salesBetween(compareStart, compareEnd),
+      prisma.menuItem.findMany({
+        where: { active: true, category: { active: true } },
+        select: {
+          name: true,
+          price: true,
+          available: true,
+          createdAt: true,
+          category: { select: { name: true } },
+        },
+      }),
+      prisma.foodOrderItem.groupBy({
+        by: ['name'],
+        where: {
+          order: {
+            createdAt: { gte: slowStart, lt: slowEnd },
+            status: { not: FoodOrderStatus.CANCELLED },
+          },
+        },
+        _sum: { quantity: true },
+      }),
+      prisma.stockItem.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
+    ]);
+
+    const phones = [...current.phones];
+    const returning = phones.length
+      ? await prisma.tableSession.findMany({
+          where: {
+            customerPhone: { in: phones },
+            status: { in: [TableSessionStatus.PAID, TableSessionStatus.CLOSED] },
+            paidAt: { lt: start },
+          },
+          distinct: ['customerPhone'],
+          select: { customerPhone: true },
+        })
+      : [];
+
+    const categoryOf = new Map(menuItems.map((m) => [m.name.trim().toLowerCase(), m.category.name]));
+    const categories = new Map<string, { name: string; qty: number; revenue: number }>();
+    for (const [key, row] of current.items) {
+      const name = categoryOf.get(key) || 'Other';
+      const cat = categories.get(name) || { name, qty: 0, revenue: 0 };
+      cat.qty += row.qty;
+      cat.revenue += row.revenue;
+      categories.set(name, cat);
+    }
+
+    const soldRecently = new Set(
+      recentSales.filter((r) => (r._sum.quantity || 0) > 0).map((r) => r.name.trim().toLowerCase()),
+    );
+    const notSelling = menuItems
+      .filter(
+        (m) =>
+          m.available &&
+          m.price != null &&
+          m.createdAt < slowStart &&
+          !soldRecently.has(m.name.trim().toLowerCase()),
+      )
+      .map((m) => ({ name: m.name, category: m.category.name, price: m.price }))
+      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+
+    const itemRows = [...current.items.values()];
+    const previousQty = (name: string) => previous.items.get(name.toLowerCase())?.qty || 0;
+    const { items: _ci, phones: _cp, ...currentSummary } = current;
+    const { items: _pi, phones: _pp, ...previousSummary } = previous;
+
+    res.json({
+      from,
+      to,
+      live,
+      asOf: currentEnd.toISOString(),
+      compare: {
+        from: nowIstParts(compareStart).ymd,
+        to: nowIstParts(new Date(compareEnd.getTime() - 1)).ymd,
+        sameWeekday: spanDays === 1,
+        previousMonth: wholeMonth,
+        sameTime: live,
+      },
+      current: currentSummary,
+      previous: previousSummary,
+      topItems: itemRows
+        .sort((a, b) => b.revenue - a.revenue || b.qty - a.qty)
+        .slice(0, 8)
+        .map((row) => ({ ...row, previousQty: previousQty(row.name) })),
+      categories: [...categories.values()].sort((a, b) => b.revenue - a.revenue),
+      guests: {
+        identified: phones.length,
+        returning: returning.length,
+        new: phones.length - returning.length,
+      },
+      notSelling: { days: SLOW_WINDOW_DAYS, items: notSelling },
+      soldOut: menuItems.filter((m) => !m.available).map((m) => m.name).sort(),
       lowStock: stock
         .filter((s) => isLowStock(s))
         .map((s) => ({ id: s.id, name: s.name, unit: s.unit, onHand: s.onHand, reorderLevel: s.reorderLevel })),

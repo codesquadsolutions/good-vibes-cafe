@@ -17,6 +17,7 @@ import {
   History,
   ImagePlus,
   LayoutDashboard,
+  LayoutList,
   LogOut,
   Menu,
   MessageCircle,
@@ -95,8 +96,12 @@ function saveStoredProfile(adminId, profile) {
   localStorage.setItem(profileStorageKey(adminId), JSON.stringify(profile));
 }
 
-function canAccessMenu(admin, key) {
+/** Pages that share another page's permission instead of having their own. */
+const MENU_ACCESS_ALIASES = { categories: 'menu' };
+
+function canAccessMenu(admin, page) {
   if (!admin) return false;
+  const key = MENU_ACCESS_ALIASES[page] || page;
   if (admin.role === 'OWNER') return true;
   if (key === 'profile') return true;
   if (!Array.isArray(admin.menuAccess) || admin.menuAccess.length === 0) {
@@ -752,10 +757,9 @@ export default function App() {
       setOffers(offersRes.offers || []);
       const nextCategories = menuRes.categories || [];
       setMenuCategories(nextCategories);
-      setSelectedMenuCategoryId((prev) => {
-        if (prev && nextCategories.some((cat) => cat.id === prev)) return prev;
-        return nextCategories[0]?.id || '';
-      });
+      setSelectedMenuCategoryId((prev) =>
+        prev && nextCategories.some((cat) => cat.id === prev) ? prev : '',
+      );
       if (statsRes?.today) {
         setCalendarDay((prev) => prev || statsRes.today);
       }
@@ -1098,6 +1102,9 @@ export default function App() {
     setShowMenuItemForm(false);
     setEditingMenuItemId(null);
     setShowMenuCategoryForm(true);
+    requestAnimationFrame(() =>
+      document.querySelector('.menu-page .form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    );
   };
 
   const updateMenuCategoryField = (field, value) => {
@@ -1262,6 +1269,9 @@ export default function App() {
     setShowMenuCategoryForm(false);
     setEditingMenuCategoryId(null);
     setShowMenuItemForm(true);
+    requestAnimationFrame(() =>
+      document.querySelector('.menu-page .form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    );
   };
 
   useEffect(() => {
@@ -1480,25 +1490,31 @@ export default function App() {
   }, [tables, tableSearch]);
 
   const selectedMenuCategory = useMemo(
-    () => menuCategories.find((cat) => cat.id === selectedMenuCategoryId) || menuCategories[0] || null,
+    () => menuCategories.find((cat) => cat.id === selectedMenuCategoryId) || null,
     [menuCategories, selectedMenuCategoryId],
   );
 
-  const filteredMenuItems = useMemo(() => {
-    const items = selectedMenuCategory?.items || [];
+  const menuItemGroups = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
-    if (!q) return items;
-    if (/^\d+$/.test(q)) {
-      return menuCategories
-        .flatMap((cat) => cat.items || [])
-        .filter((item) => item.code != null && String(item.code).startsWith(q))
-        .sort((a, b) => a.code - b.code);
-    }
-    return items.filter((item) => {
-      const hay = `${item.name || ''} ${item.note || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
+    // Item numbers are unique across the menu, so a numeric search ignores the category filter.
+    const byCode = /^\d+$/.test(q);
+    const scope = selectedMenuCategory && !byCode ? [selectedMenuCategory] : menuCategories;
+    return scope
+      .map((cat) => ({
+        category: cat,
+        items: (cat.items || []).filter((item) => {
+          if (!q) return true;
+          if (byCode) return item.code != null && String(item.code).startsWith(q);
+          return `${item.name || ''} ${item.note || ''}`.toLowerCase().includes(q);
+        }),
+      }))
+      .filter((group) => group.items.length > 0 || (!q && selectedMenuCategory));
   }, [selectedMenuCategory, menuCategories, menuSearch]);
+
+  const menuItemCount = useMemo(
+    () => menuCategories.reduce((sum, cat) => sum + (cat.items?.length || 0), 0),
+    [menuCategories],
+  );
 
   const greeting = useMemo(() => greetingForHour(new Date().getHours()), []);
   const firstName = useMemo(() => {
@@ -1531,6 +1547,90 @@ export default function App() {
   if (!admin) {
     return <LoginScreen onSuccess={setAdmin} />;
   }
+
+  const menuCategoryFormPanel = showMenuCategoryForm ? (
+    <div className="panel form-panel">
+      <div className="panel-head">
+        <div>
+          <h3>{editingMenuCategoryId ? 'Edit category' : 'New category'}</h3>
+          <p>Groups items on the cafe site menu board.</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={resetMenuCategoryForm}
+          aria-label="Close form"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <form onSubmit={handleSaveMenuCategory} className="form-stack">
+        <div className="field-grid">
+          <label className="field field-span-2">
+            <span>Name</span>
+            <input
+              className="input"
+              placeholder="e.g. Thin Crust Italian Pizzas"
+              value={menuCategoryForm.name}
+              onChange={(e) => updateMenuCategoryField('name', e.target.value)}
+              required
+            />
+          </label>
+          <label className="field">
+            <span>Slug</span>
+            <input
+              className="input"
+              placeholder="thin-crust-pizzas"
+              value={menuCategoryForm.slug}
+              onChange={(e) => {
+                setMenuCategorySlugTouched(true);
+                updateMenuCategoryField('slug', slugifyName(e.target.value));
+              }}
+              required
+            />
+          </label>
+          <label className="field">
+            <span>Sort order</span>
+            <input
+              className="input"
+              type="number"
+              min="0"
+              max="999"
+              value={menuCategoryForm.sortOrder}
+              onChange={(e) => updateMenuCategoryField('sortOrder', e.target.value)}
+            />
+          </label>
+          <label className="field field-span-2">
+            <span>Note</span>
+            <input
+              className="input"
+              placeholder="Optional line under the category title"
+              value={menuCategoryForm.note}
+              onChange={(e) => updateMenuCategoryField('note', e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="check-row">
+          <label className="check-pill">
+            <input
+              type="checkbox"
+              checked={menuCategoryForm.active}
+              onChange={(e) => updateMenuCategoryField('active', e.target.checked)}
+            />
+            Active on site
+          </label>
+        </div>
+        <div className="form-actions">
+          <button type="submit" className="btn btn-dark" disabled={savingMenuCategory}>
+            {savingMenuCategory ? 'Saving...' : editingMenuCategoryId ? 'Save changes' : 'Create category'}
+          </button>
+          <button type="button" className="btn btn-outline" onClick={resetMenuCategoryForm}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  ) : null;
 
   return (
     <div className="app-atmosphere">
@@ -1711,6 +1811,21 @@ export default function App() {
                 >
                   <Utensils size={18} />
                   <span className="dock-link-label">Menu</span>
+                </button>
+              )}
+              {canAccessMenu(admin, 'categories') && (
+                <button
+                  type="button"
+                  className={`dock-link ${tab === 'categories' ? 'active' : ''}`}
+                  style={{ '--i': 5 }}
+                  data-dock
+                  data-tip="Categories"
+                  aria-label="Categories"
+                  aria-current={tab === 'categories' ? 'page' : undefined}
+                  onClick={() => goTab('categories')}
+                >
+                  <LayoutList size={18} />
+                  <span className="dock-link-label">Categories</span>
                 </button>
               )}
               {canAccessMenu(admin, 'eightysix') && (
@@ -3334,93 +3449,7 @@ export default function App() {
                 </div>
               </div>
 
-              {showMenuCategoryForm && (
-                <div className="panel form-panel">
-                  <div className="panel-head">
-                    <div>
-                      <h3>{editingMenuCategoryId ? 'Edit category' : 'New category'}</h3>
-                      <p>Groups items on the cafe site menu board.</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon"
-                      onClick={resetMenuCategoryForm}
-                      aria-label="Close form"
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                  <form onSubmit={handleSaveMenuCategory} className="form-stack">
-                    <div className="field-grid">
-                      <label className="field field-span-2">
-                        <span>Name</span>
-                        <input
-                          className="input"
-                          placeholder="e.g. Thin Crust Italian Pizzas"
-                          value={menuCategoryForm.name}
-                          onChange={(e) => updateMenuCategoryField('name', e.target.value)}
-                          required
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Slug</span>
-                        <input
-                          className="input"
-                          placeholder="thin-crust-pizzas"
-                          value={menuCategoryForm.slug}
-                          onChange={(e) => {
-                            setMenuCategorySlugTouched(true);
-                            updateMenuCategoryField('slug', slugifyName(e.target.value));
-                          }}
-                          required
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Sort order</span>
-                        <input
-                          className="input"
-                          type="number"
-                          min="0"
-                          max="999"
-                          value={menuCategoryForm.sortOrder}
-                          onChange={(e) => updateMenuCategoryField('sortOrder', e.target.value)}
-                        />
-                      </label>
-                      <label className="field field-span-2">
-                        <span>Note</span>
-                        <input
-                          className="input"
-                          placeholder="Optional line under the category title"
-                          value={menuCategoryForm.note}
-                          onChange={(e) => updateMenuCategoryField('note', e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div className="check-row">
-                      <label className="check-pill">
-                        <input
-                          type="checkbox"
-                          checked={menuCategoryForm.active}
-                          onChange={(e) => updateMenuCategoryField('active', e.target.checked)}
-                        />
-                        Active on site
-                      </label>
-                    </div>
-                    <div className="form-actions">
-                      <button type="submit" className="btn btn-dark" disabled={savingMenuCategory}>
-                        {savingMenuCategory
-                          ? 'Saving...'
-                          : editingMenuCategoryId
-                            ? 'Save changes'
-                            : 'Create category'}
-                      </button>
-                      <button type="button" className="btn btn-outline" onClick={resetMenuCategoryForm}>
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
+              {menuCategoryFormPanel}
 
               {showMenuItemForm && (
                 <div className="panel form-panel">
@@ -3440,6 +3469,17 @@ export default function App() {
                   </div>
                   <form onSubmit={handleSaveMenuItem} className="form-stack">
                     <div className="field-grid">
+                      <label className="field field-span-2 menu-name-field">
+                        <span>Name</span>
+                        <input
+                          className="input"
+                          placeholder="e.g. Margherita Pizza"
+                          value={menuItemForm.name}
+                          onChange={(e) => updateMenuItemField('name', e.target.value)}
+                          autoFocus={!editingMenuItemId}
+                          required
+                        />
+                      </label>
                       <div className="field field-span-2">
                         <span>Photo</span>
                         {(() => {
@@ -3482,7 +3522,7 @@ export default function App() {
                           );
                         })()}
                       </div>
-                      <label className="field field-span-2">
+                      <label className="field">
                         <span>Category</span>
                         <select
                           className="select"
@@ -3509,16 +3549,6 @@ export default function App() {
                           placeholder="Auto"
                           value={menuItemForm.code}
                           onChange={(e) => updateMenuItemField('code', e.target.value)}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Name</span>
-                        <input
-                          className="input"
-                          placeholder="e.g. Margherita Pizza"
-                          value={menuItemForm.name}
-                          onChange={(e) => updateMenuItemField('name', e.target.value)}
-                          required
                         />
                       </label>
                       <label className="field">
@@ -3670,35 +3700,36 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  <div className="menu-tabs" role="tablist" aria-label="Menu categories">
-                    {menuCategories.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selectedMenuCategory?.id === cat.id}
-                        className={`menu-tab ${selectedMenuCategory?.id === cat.id ? 'active' : ''}`}
-                        onClick={() => {
-                          setSelectedMenuCategoryId(cat.id);
-                          setMenuSearch('');
-                        }}
-                      >
-                        {cat.name}
-                        {cat.active === false ? ' · Off' : ''}
-                      </button>
-                    ))}
-                  </div>
-
-                  {selectedMenuCategory && (
-                    <div className="panel table-list-panel">
-                      <div className="panel-head" style={{ marginBottom: '0.75rem' }}>
-                        <div>
-                          <h3>{selectedMenuCategory.name}</h3>
-                          <p>
-                            {selectedMenuCategory.note ||
-                              `${selectedMenuCategory.items?.length || 0} items · edit or add below`}
-                          </p>
-                        </div>
+                  <div className="panel menu-board">
+                    <div className="menu-toolbar">
+                      <label className="field menu-cat-filter">
+                        <span>Category</span>
+                        <select
+                          className="select"
+                          value={selectedMenuCategoryId}
+                          onChange={(e) => setSelectedMenuCategoryId(e.target.value)}
+                          aria-label="Filter by category"
+                        >
+                          <option value="">All categories ({menuItemCount})</option>
+                          {menuCategories.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.name} ({cat.items?.length || 0}){cat.active === false ? ' · Off' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="list-search menu-search">
+                        <Search size={15} aria-hidden="true" />
+                        <input
+                          type="search"
+                          className="input"
+                          placeholder="Search name or item no.…"
+                          aria-label="Search menu items"
+                          value={menuSearch}
+                          onChange={(e) => setMenuSearch(e.target.value)}
+                        />
+                      </label>
+                      {selectedMenuCategory && (
                         <div className="table-row-actions">
                           <button
                             type="button"
@@ -3736,157 +3767,251 @@ export default function App() {
                             <Trash2 size={15} />
                           </button>
                         </div>
-                      </div>
+                      )}
+                    </div>
 
-                      <label className="list-search">
-                        <Search size={15} aria-hidden="true" />
-                        <input
-                          type="search"
-                          className="input"
-                          placeholder="Search name or item no.…"
-                          aria-label="Search menu items"
-                          value={menuSearch}
-                          onChange={(e) => setMenuSearch(e.target.value)}
-                        />
-                      </label>
-
-                      <div className="table-list">
-                        {filteredMenuItems.length === 0 ? (
-                          <p className="empty-inline">
-                            {menuSearch.trim()
-                              ? `No items match “${menuSearch.trim()}”.`
-                              : 'No items in this category yet.'}
-                          </p>
-                        ) : (
-                          filteredMenuItems.map((item) => {
-                            const isAvailable = item.available !== false;
-                            const imageUrl = menuItemImageUrl(item);
-                            const isUploading = uploadingImageItemId === item.id;
-                            return (
-                            <div className={`table-row${isAvailable ? '' : ' is-unavailable'}`} key={item.id}>
-                              <div className="table-row-main">
-                                <label
-                                  className={`menu-row-thumb${imageUrl ? ' has-image' : ''}${isUploading ? ' is-busy' : ''}`}
-                                  title={imageUrl ? 'Change photo' : 'Upload photo'}
-                                >
-                                  {imageUrl ? (
-                                    <img src={imageUrl} alt="" loading="lazy" />
-                                  ) : (
-                                    <ImagePlus size={18} aria-hidden="true" />
-                                  )}
-                                  <input
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp"
-                                    className="sr-only"
-                                    disabled={isUploading}
-                                    aria-label={`${imageUrl ? 'Change' : 'Upload'} photo for ${item.name}`}
-                                    onChange={(e) => handleQuickMenuImage(item, e)}
-                                  />
-                                </label>
-                                <div className="table-row-primary">
-                                  <strong className="serif">
-                                    {item.code != null ? <b className="billing-product-code">{item.code}</b> : null}
-                                    {item.name}
-                                  </strong>
-                                  <div className="table-row-meta">
-                                    <span>{formatMenuPrice(item.price)}</span>
-                                    {item.note ? <span>{item.note}</span> : null}
-                                    <span
-                                      className={`badge ${item.active === false ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}
+                    {menuItemGroups.length === 0 ? (
+                      <p className="empty-inline">
+                        {menuSearch.trim() ? `No items match “${menuSearch.trim()}”.` : 'No items yet.'}
+                      </p>
+                    ) : (
+                      <div className="menu-board-list">
+                        {menuItemGroups.map(({ category, items }) => (
+                          <section key={category.id} className="billing-product-cat">
+                            <h4>
+                              {category.name} <span>{items.length}</span>
+                              {category.active === false ? <em className="menu-cat-off">Off</em> : null}
+                            </h4>
+                            {items.length === 0 ? (
+                              <p className="empty-inline">No items in this category yet.</p>
+                            ) : (
+                              <div className="menu-tile-grid">
+                                {items.map((item) => {
+                                  const isAvailable = item.available !== false;
+                                  const isPaused = item.active === false;
+                                  const imageUrl = menuItemImageUrl(item);
+                                  const isUploading = uploadingImageItemId === item.id;
+                                  const lowStock =
+                                    item.stockItem && item.stockItem.onHand <= item.stockItem.reorderLevel;
+                                  return (
+                                    <article
+                                      key={item.id}
+                                      className={`menu-tile${isAvailable ? '' : ' is-unavailable'}${isPaused ? ' is-paused' : ''}`}
                                     >
-                                      {item.active === false ? 'Paused' : 'Active'}
-                                    </span>
-                                    <span
-                                      className={`badge ${isAvailable ? 'badge-CONFIRMED' : 'badge-CANCELLED'}`}
-                                    >
-                                      {isAvailable ? 'Available' : 'Unavailable'}
-                                    </span>
-                                    {item.catalogKey ? (
-                                      <span className="badge badge-soft" title="Linked to the table QR menu">
-                                        QR · {item.catalogKey}
-                                      </span>
-                                    ) : null}
-                                    {item.stockItem ? (
-                                      <span
-                                        className={`badge ${item.stockItem.onHand <= item.stockItem.reorderLevel ? 'badge-PENDING' : 'badge-soft'}`}
-                                        title="Linked stock on hand"
+                                      <button
+                                        type="button"
+                                        className="menu-tile-body"
+                                        title={`Edit ${item.name}`}
+                                        onClick={() => startEditMenuItem(item)}
                                       >
-                                        {item.stockItem.name}: {item.stockItem.onHand} {item.stockItem.unit}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                                <div className="table-row-actions">
-                                  <button
-                                    type="button"
-                                    className={`avail-switch${isAvailable ? ' on' : ''}`}
-                                    role="switch"
-                                    aria-checked={isAvailable}
-                                    aria-label={
-                                      isAvailable
-                                        ? `Mark ${item.name} unavailable`
-                                        : `Mark ${item.name} available`
-                                    }
-                                    title={isAvailable ? 'Available — tap to mark out of stock' : 'Unavailable — tap to restore'}
-                                    onClick={() => handleToggleMenuItemAvailable(item)}
-                                  >
-                                    <span className="avail-switch-track" aria-hidden="true">
-                                      <span className="avail-switch-thumb" />
-                                    </span>
-                                    <span className="avail-switch-label">
-                                      {isAvailable ? 'Available' : 'Unavailable'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-icon"
-                                    aria-label={`Edit ${item.name}`}
-                                    title="Edit"
-                                    onClick={() => startEditMenuItem(item)}
-                                  >
-                                    <Pencil size={15} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-icon"
-                                    aria-label={`Edit history for ${item.name}`}
-                                    title="Edit history"
-                                    onClick={() => setHistoryItem(item)}
-                                  >
-                                    <History size={15} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-icon"
-                                    aria-label={
-                                      item.active === false
-                                        ? `Activate ${item.name}`
-                                        : `Pause ${item.name}`
-                                    }
-                                    title={item.active === false ? 'Activate' : 'Pause'}
-                                    onClick={() => handleToggleMenuItem(item)}
-                                  >
-                                    {item.active === false ? <Play size={15} /> : <Pause size={15} />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-danger btn-icon"
-                                    aria-label={`Delete ${item.name}`}
-                                    title="Delete"
-                                    onClick={() => handleDeleteMenuItem(item)}
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
-                                </div>
+                                        <span className="billing-product-name">
+                                          {item.code != null ? (
+                                            <b className="billing-product-code">{item.code}</b>
+                                          ) : null}
+                                          {item.name}
+                                        </span>
+                                        <strong>{formatMenuPrice(item.price)}</strong>
+                                        {isPaused || !isAvailable || lowStock ? (
+                                          <span className="menu-tile-flags">
+                                            {isPaused ? <em>Paused</em> : null}
+                                            {!isAvailable ? <em>Sold out</em> : null}
+                                            {lowStock ? (
+                                              <em className="is-low">
+                                                {item.stockItem.onHand} {item.stockItem.unit} left
+                                              </em>
+                                            ) : null}
+                                          </span>
+                                        ) : null}
+                                      </button>
+                                      <label
+                                        className={`menu-row-thumb menu-tile-thumb${imageUrl ? ' has-image' : ''}${isUploading ? ' is-busy' : ''}`}
+                                        title={imageUrl ? 'Change photo' : 'Upload photo'}
+                                      >
+                                        {imageUrl ? (
+                                          <img src={imageUrl} alt="" loading="lazy" />
+                                        ) : (
+                                          <ImagePlus size={14} aria-hidden="true" />
+                                        )}
+                                        <input
+                                          type="file"
+                                          accept="image/jpeg,image/png,image/webp"
+                                          className="sr-only"
+                                          disabled={isUploading}
+                                          aria-label={`${imageUrl ? 'Change' : 'Upload'} photo for ${item.name}`}
+                                          onChange={(e) => handleQuickMenuImage(item, e)}
+                                        />
+                                      </label>
+                                      <div className="menu-tile-actions">
+                                        <button
+                                          type="button"
+                                          className={`avail-switch${isAvailable ? ' on' : ''}`}
+                                          role="switch"
+                                          aria-checked={isAvailable}
+                                          aria-label={
+                                            isAvailable
+                                              ? `Mark ${item.name} unavailable`
+                                              : `Mark ${item.name} available`
+                                          }
+                                          title={
+                                            isAvailable
+                                              ? 'Available — tap to mark out of stock'
+                                              : 'Unavailable — tap to restore'
+                                          }
+                                          onClick={() => handleToggleMenuItemAvailable(item)}
+                                        >
+                                          <span className="avail-switch-track" aria-hidden="true">
+                                            <span className="avail-switch-thumb" />
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-icon"
+                                          aria-label={`Edit history for ${item.name}`}
+                                          title="Edit history"
+                                          onClick={() => setHistoryItem(item)}
+                                        >
+                                          <History size={14} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-icon"
+                                          aria-label={isPaused ? `Activate ${item.name}` : `Pause ${item.name}`}
+                                          title={isPaused ? 'Activate' : 'Pause'}
+                                          onClick={() => handleToggleMenuItem(item)}
+                                        >
+                                          {isPaused ? <Play size={14} /> : <Pause size={14} />}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-icon menu-tile-delete"
+                                          aria-label={`Delete ${item.name}`}
+                                          title="Delete"
+                                          onClick={() => handleDeleteMenuItem(item)}
+                                        >
+                                          <Trash2 size={14} />
+                                        </button>
+                                      </div>
+                                    </article>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {tab === 'categories' && (
+            <section className="page-section menu-page categories-page">
+              <div className="page-head tables-head">
+                <div>
+                  <h2 className="page-title">Categories</h2>
+                  <p className="muted" style={{ margin: '4px 0 0' }}>
+                    {menuCategories.length} categories · {menuItemCount} items
+                  </p>
+                </div>
+                <div className="page-head-actions">
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-fab"
+                    aria-label="Add category"
+                    title="Add category"
+                    onClick={startCreateMenuCategory}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+              </div>
+
+              {menuCategoryFormPanel}
+
+              {menuCategories.length === 0 ? (
+                <div className="empty-state panel">
+                  <LayoutList size={28} />
+                  <h3>No categories yet</h3>
+                  <p>Add your first category, then add items to it under Menu.</p>
+                </div>
+              ) : (
+                <div className="panel table-list-panel">
+                  <div className="table-list">
+                    {menuCategories.map((cat) => {
+                      const items = cat.items || [];
+                      const soldOut = items.filter((item) => item.available === false).length;
+                      const paused = items.filter((item) => item.active === false).length;
+                      const isOff = cat.active === false;
+                      return (
+                        <div className={`table-row${isOff ? ' is-unavailable' : ''}`} key={cat.id}>
+                          <div className="table-row-main">
+                            <span className="cat-order" title="Sort order">
+                              {cat.sortOrder ?? 0}
+                            </span>
+                            <div className="table-row-primary">
+                              <strong className="serif">{cat.name}</strong>
+                              <div className="table-row-meta">
+                                <span>
+                                  {items.length} item{items.length === 1 ? '' : 's'}
+                                </span>
+                                <span className="muted">/{cat.slug}</span>
+                                {cat.note ? <span>{cat.note}</span> : null}
+                                <span className={`badge ${isOff ? 'badge-CANCELLED' : 'badge-CONFIRMED'}`}>
+                                  {isOff ? 'Paused' : 'Active'}
+                                </span>
+                                {soldOut ? <span className="badge badge-PENDING">{soldOut} sold out</span> : null}
+                                {paused ? <span className="badge badge-soft">{paused} paused</span> : null}
                               </div>
                             </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </>
+                            <div className="table-row-actions">
+                              <button
+                                type="button"
+                                className="btn btn-outline"
+                                title="Open this category's items in Menu"
+                                onClick={() => {
+                                  setSelectedMenuCategoryId(cat.id);
+                                  setMenuSearch('');
+                                  goTab('menu');
+                                }}
+                              >
+                                <Utensils size={14} /> Items
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-icon"
+                                aria-label={`Edit ${cat.name}`}
+                                title="Edit category"
+                                onClick={() => startEditMenuCategory(cat)}
+                              >
+                                <Pencil size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-icon"
+                                aria-label={isOff ? `Activate ${cat.name}` : `Pause ${cat.name}`}
+                                title={isOff ? 'Activate' : 'Pause'}
+                                onClick={() => handleToggleMenuCategory(cat)}
+                              >
+                                {isOff ? <Play size={15} /> : <Pause size={15} />}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-icon"
+                                aria-label={`Delete ${cat.name}`}
+                                title="Delete category"
+                                onClick={() => handleDeleteMenuCategory(cat)}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </section>
           )}

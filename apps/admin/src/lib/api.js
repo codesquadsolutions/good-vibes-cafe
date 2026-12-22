@@ -266,6 +266,12 @@ export const adminApi = {
     if (to) params.set('to', to);
     return request(`/api/admin/reports?${params.toString()}`);
   },
+  insights: (from, to) => {
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return request(`/api/admin/insights?${params.toString()}`);
+  },
   gstPack: (year, month) => request(`/api/admin/gst/pack?year=${year}&month=${month}`),
   downloadGstFile: async (year, month, name) => {
     const token = getToken();

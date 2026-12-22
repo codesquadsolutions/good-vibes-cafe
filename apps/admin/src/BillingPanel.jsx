@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banknote, IndianRupee, Printer, Search, ShoppingBag, Trash2 } from 'lucide-react';
+import { Banknote, IndianRupee, Printer, ReceiptText, Search, ShoppingBag, Trash2 } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useCafeEvents, useLiveRefresh } from './lib/realtime';
 import { printSettledBill } from './lib/printReceipt';
+import SettledBillsDrawer from './SettledBillsDrawer';
 
 const DEFAULT_UPI_ID = '9916087397-3@ybl';
 
@@ -71,6 +72,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [qrOrdering, setQrOrdering] = useState(null);
   const [qrOrderingBusy, setQrOrderingBusy] = useState(false);
   const [notice, setNoticeState] = useState(null);
+  const [showSettled, setShowSettled] = useState(false);
   const setNotice = (text) => setNoticeState(text ? { text, id: Date.now() } : null);
 
   const upiId = shop?.upiId || DEFAULT_UPI_ID;
@@ -570,6 +572,9 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               Dine-in
             </button>
           </div>
+          <button type="button" className="btn btn-outline" onClick={() => setShowSettled(true)}>
+            <ReceiptText size={15} /> Settled bills
+          </button>
           <div className={`order-app-toggle ${qrOrdering === false ? 'paused' : ''}`}>
             <span>
               <strong>Order app</strong>
@@ -598,6 +603,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
             document.body,
           )
         : null}
+
+      {showSettled ? <SettledBillsDrawer onClose={() => setShowSettled(false)} onError={onError} /> : null}
 
       {mode === 'dine_in' ? (
         <div className="panel billing-tables-strip">
