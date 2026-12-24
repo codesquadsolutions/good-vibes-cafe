@@ -300,10 +300,9 @@ export const DEFAULT_MENU: Array<{
       { name: 'Fresh Lime Soda', price: 99 },
       { name: 'Mint Lime Soda', price: 99 },
       { name: 'Ginger Lime Soda', price: 99 },
-      { name: 'Pineapple Mojito', price: 129 },
-      { name: 'Watermelon Mojito', price: 129 },
+      { name: 'Pineapple Mojito', price: 129, aliases: ['Pinapple Mojito'] },
+      { name: 'Watermelon Mojito', price: 149 },
       { name: 'Mint Mojito Mocktail', price: 149, aliases: ['Mint Mojito Moctail'] },
-      { name: 'Blue Ocean Mocktail', price: 149, aliases: ['Blue Pearl Moctail'] },
     ],
   },
   {
