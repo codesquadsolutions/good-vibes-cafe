@@ -32,7 +32,7 @@ import { lookupMenuRows, outOfStockRows, stockUsesFor } from '../lib/orderLines'
 import { optionPicksSchema, parseMenuOptions, resolveOptionPicks } from '../lib/menuOptions';
 import { requireMenuAccess, type AuthedRequest } from '../middleware/auth';
 import { writeAudit } from '../lib/audit';
-import { isQrOrderingEnabled, setQrOrderingEnabled } from '../lib/settings';
+import { qrOrderingState, setQrOrderingEnabled, setQrOrderingSchedule } from '../lib/settings';
 
 const router = Router();
 
@@ -210,9 +210,15 @@ router.get('/shop', (_req, res) => {
   res.json({ shop: shopConfig() });
 });
 
+/** `enabled` is the staff master switch; `open` is whether customers can order right now. */
+async function orderingResponse() {
+  const s = await qrOrderingState();
+  return { enabled: s.manual, schedule: s.schedule, inHours: s.inHours, open: s.open, message: s.message };
+}
+
 router.get('/ordering', async (_req, res, next) => {
   try {
-    res.json({ enabled: await isQrOrderingEnabled() });
+    res.json(await orderingResponse());
   } catch (err) {
     next(err);
   }
@@ -228,7 +234,27 @@ router.patch('/ordering', requireMenuAccess('billing'), async (req: AuthedReques
       entity: 'qr_ordering',
     });
     publishCafeEvent('ordering.updated', { enabled });
-    res.json({ enabled });
+    res.json(await orderingResponse());
+  } catch (err) {
+    next(err);
+  }
+});
+
+const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour)');
+
+/** Auto open/close hours (IST) for the order app. */
+router.put('/ordering/schedule', requireMenuAccess('billing'), async (req: AuthedRequest, res, next) => {
+  try {
+    const schedule = z.object({ enabled: z.boolean(), open: hm, close: hm }).parse(req.body);
+    await setQrOrderingSchedule(schedule);
+    await writeAudit({
+      actor: req.admin,
+      action: 'schedule_updated',
+      entity: 'qr_ordering',
+      meta: schedule,
+    });
+    publishCafeEvent('ordering.updated', { enabled: (await qrOrderingState()).manual });
+    res.json(await orderingResponse());
   } catch (err) {
     next(err);
   }

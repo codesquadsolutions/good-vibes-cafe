@@ -8,6 +8,12 @@ import SettledBillsDrawer from './SettledBillsDrawer';
 
 const DEFAULT_UPI_ID = '9916087397-3@ybl';
 
+/** "22:00" -> "10:00 PM" */
+function fmtHm(hm) {
+  const [h, m] = String(hm || '00:00').split(':').map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
 function money(n) {
   return `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 }
@@ -71,6 +77,11 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   /** null until loaded; whether the QR order app accepts new orders. */
   const [qrOrdering, setQrOrdering] = useState(null);
   const [qrOrderingBusy, setQrOrderingBusy] = useState(false);
+  /** Auto open/close hours + whether the app is inside them right now. */
+  const [qrSchedule, setQrSchedule] = useState({ enabled: true, open: '12:00', close: '22:00' });
+  const [qrInHours, setQrInHours] = useState(true);
+  const [showHours, setShowHours] = useState(false);
+  const [hoursDraft, setHoursDraft] = useState(null);
   const [notice, setNoticeState] = useState(null);
   const [showSettled, setShowSettled] = useState(false);
   /** Menu item waiting for its options (Steamed / Fried…) before it goes in the cart. */
@@ -112,16 +123,55 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  const applyOrderingState = (res) => {
+    setQrOrdering(res.enabled !== false);
+    if (res.schedule) setQrSchedule(res.schedule);
+    if (typeof res.inHours === 'boolean') setQrInHours(res.inHours);
+  };
+
+  const refreshOrdering = () =>
     adminApi
       .qrOrdering()
-      .then((res) => setQrOrdering(res.enabled !== false))
+      .then(applyOrderingState)
       .catch(() => {});
+
+  useEffect(() => {
+    refreshOrdering();
+    // Re-check every minute so the label flips at opening / closing time.
+    const timer = window.setInterval(refreshOrdering, 60000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useCafeEvents((event) => {
-    if (typeof event.payload?.enabled === 'boolean') setQrOrdering(event.payload.enabled);
+    if (typeof event.payload?.enabled === 'boolean') {
+      setQrOrdering(event.payload.enabled);
+      refreshOrdering();
+    }
   }, ['ordering.updated']);
+
+  const openHoursEditor = () => {
+    setHoursDraft({ ...qrSchedule });
+    setShowHours((v) => !v);
+  };
+
+  const saveHours = async () => {
+    if (!hoursDraft) return;
+    setQrOrderingBusy(true);
+    try {
+      const res = await adminApi.setQrSchedule(hoursDraft);
+      applyOrderingState(res);
+      setShowHours(false);
+      setNotice(
+        hoursDraft.enabled
+          ? `Order app opens ${fmtHm(hoursDraft.open)} – ${fmtHm(hoursDraft.close)} automatically`
+          : 'Auto hours turned off',
+      );
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not save the hours');
+    } finally {
+      setQrOrderingBusy(false);
+    }
+  };
 
   const toggleQrOrdering = async () => {
     if (qrOrdering == null) return;
@@ -135,8 +185,14 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     setQrOrderingBusy(true);
     try {
       const res = await adminApi.setQrOrdering(next);
-      setQrOrdering(res.enabled);
-      setNotice(res.enabled ? 'Order app is taking orders' : 'Order app paused');
+      applyOrderingState(res);
+      setNotice(
+        !res.enabled
+          ? 'Order app paused'
+          : res.inHours === false
+            ? `Order app on – it opens at ${fmtHm(res.schedule?.open)}`
+            : 'Order app is taking orders',
+      );
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Could not update the order app');
     } finally {
@@ -614,11 +670,33 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           <button type="button" className="btn btn-outline" onClick={() => setShowSettled(true)}>
             <ReceiptText size={15} /> Settled bills
           </button>
-          <div className={`order-app-toggle ${qrOrdering === false ? 'paused' : ''}`}>
+          <div className="order-app-wrap">
+          <div
+            className={`order-app-toggle ${qrOrdering === false ? 'paused' : qrOrdering && qrSchedule.enabled && !qrInHours ? 'closed' : ''}`}
+          >
             <span>
               <strong>Order app</strong>
-              <small>{qrOrdering == null ? '…' : qrOrdering ? 'Taking orders' : 'Paused'}</small>
+              <small>
+                {qrOrdering == null
+                  ? '…'
+                  : !qrOrdering
+                    ? 'Paused'
+                    : qrSchedule.enabled && !qrInHours
+                      ? `Closed · opens ${fmtHm(qrSchedule.open)}`
+                      : qrSchedule.enabled
+                        ? `Taking orders · until ${fmtHm(qrSchedule.close)}`
+                        : 'Taking orders'}
+              </small>
             </span>
+            <button
+              type="button"
+              className="order-app-hours-btn"
+              onClick={openHoursEditor}
+              aria-expanded={showHours}
+              title="Auto open / close hours"
+            >
+              Hours
+            </button>
             <button
               type="button"
               role="switch"
@@ -630,6 +708,55 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
             >
               <i />
             </button>
+          </div>
+          {showHours && hoursDraft ? (
+            <div className="order-app-hours" role="dialog" aria-label="Order app hours">
+              <label className="order-app-hours-check">
+                <input
+                  type="checkbox"
+                  checked={hoursDraft.enabled}
+                  onChange={(e) => setHoursDraft({ ...hoursDraft, enabled: e.target.checked })}
+                />
+                <span>Open and close automatically</span>
+              </label>
+              <div className="order-app-hours-row">
+                <label>
+                  Opens
+                  <input
+                    type="time"
+                    value={hoursDraft.open}
+                    disabled={!hoursDraft.enabled}
+                    onChange={(e) => setHoursDraft({ ...hoursDraft, open: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Closes
+                  <input
+                    type="time"
+                    value={hoursDraft.close}
+                    disabled={!hoursDraft.enabled}
+                    onChange={(e) => setHoursDraft({ ...hoursDraft, close: e.target.value })}
+                  />
+                </label>
+              </div>
+              <p className="order-app-hours-hint">
+                Keep the switch on. Customers can order only inside these hours (IST). Switch off to pause any time.
+              </p>
+              <div className="order-app-hours-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setShowHours(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-dark"
+                  disabled={qrOrderingBusy || !hoursDraft.open || !hoursDraft.close}
+                  onClick={saveHours}
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          ) : null}
           </div>
         </div>
       </div>

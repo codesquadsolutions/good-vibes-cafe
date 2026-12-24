@@ -12,7 +12,7 @@ import {
   placeQrOrder,
   priceQrOrder,
 } from '../lib/qrOrders';
-import { isQrOrderingEnabled, QR_ORDERING_PAUSED_MESSAGE } from '../lib/settings';
+import { qrOrderingState } from '../lib/settings';
 
 const router = Router();
 
@@ -37,8 +37,9 @@ router.post('/create-order', async (req, res, next) => {
     if (!keys) {
       return res.status(503).json({ error: 'Online payment is not set up yet. Please pay at the counter.' });
     }
-    if (!(await isQrOrderingEnabled())) {
-      return res.status(503).json({ error: QR_ORDERING_PAUSED_MESSAGE, orderingPaused: true });
+    const ordering = await qrOrderingState();
+    if (!ordering.open) {
+      return res.status(503).json({ error: ordering.message, orderingPaused: true });
     }
 
     const data = createFoodOrderSchema.parse(req.body);

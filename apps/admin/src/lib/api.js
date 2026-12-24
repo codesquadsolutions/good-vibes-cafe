@@ -185,6 +185,11 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
     }),
+  setQrSchedule: (schedule) =>
+    request('/api/admin/billing/ordering/schedule', {
+      method: 'PUT',
+      body: JSON.stringify(schedule),
+    }),
   billingMenu: () => request('/api/admin/billing/menu'),
   billingOpenTabs: () => request('/api/admin/billing/open-tabs'),
   billingFloor: () => request('/api/admin/billing/floor'),

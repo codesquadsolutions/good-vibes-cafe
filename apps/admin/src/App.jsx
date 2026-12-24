@@ -49,6 +49,7 @@ import InventoryPanel from './InventoryPanel';
 import KitchenPanel from './KitchenPanel';
 import LiveAlerts from './LiveAlerts';
 import MenuItemHistory from './MenuItemHistory';
+import MorningStockCheck from './MorningStockCheck';
 import MenuOptionsEditor, { optionsFromForm, optionsToForm } from './MenuOptionsEditor';
 import OrdersPanel from './OrdersPanel';
 import ReportsPanel from './ReportsPanel';
@@ -1383,6 +1384,22 @@ export default function App() {
     }
   };
 
+  /** Morning stock check: throws on failure so the prompt keeps the item unanswered. */
+  const markMenuItemBackInStock = async (item) => {
+    try {
+      await adminApi.updateMenuItem(item.id, { available: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update availability');
+      throw err;
+    }
+    setMenuCategories((prev) =>
+      prev.map((cat) => ({
+        ...cat,
+        items: (cat.items || []).map((row) => (row.id === item.id ? { ...row, available: true } : row)),
+      })),
+    );
+  };
+
   const tablesForSpace = (spaceId) =>
     tables
       .filter((table) => table.spaceId === spaceId)
@@ -1740,6 +1757,11 @@ export default function App() {
           setSettleSessionId(sessionId);
           goTab('billing');
         }}
+      />
+      <MorningStockCheck
+        categories={menuCategories}
+        enabled={!booting && canAccessMenu(admin, 'menu')}
+        onMarkAvailable={markMenuItemBackInStock}
       />
       {historyItem && (
         <MenuItemHistory

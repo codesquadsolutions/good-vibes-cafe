@@ -18,7 +18,7 @@ import { createFoodOrderSchema, isPrepayOrder, placeQrOrder, priceQrOrder } from
 import { serializeWaiterCall } from '../lib/waiterCalls';
 import { menuItemImagePath } from '../lib/menuImages';
 import { parseMenuOptions } from '../lib/menuOptions';
-import { isQrOrderingEnabled, QR_ORDERING_PAUSED_MESSAGE } from '../lib/settings';
+import { qrOrderingState } from '../lib/settings';
 
 const router = Router();
 
@@ -258,7 +258,8 @@ router.post('/waiter-calls/:id/cancel', async (req, res, next) => {
 /** Whether the QR order app is taking orders (staff toggle on the Billing page). */
 router.get('/ordering', async (_req, res, next) => {
   try {
-    res.json({ enabled: await isQrOrderingEnabled() });
+    const state = await qrOrderingState();
+    res.json({ enabled: state.open, message: state.message });
   } catch (err) {
     next(err);
   }
@@ -266,8 +267,9 @@ router.get('/ordering', async (_req, res, next) => {
 
 router.post('/orders', async (req, res, next) => {
   try {
-    if (!(await isQrOrderingEnabled())) {
-      return res.status(503).json({ error: QR_ORDERING_PAUSED_MESSAGE, orderingPaused: true });
+    const ordering = await qrOrderingState();
+    if (!ordering.open) {
+      return res.status(503).json({ error: ordering.message, orderingPaused: true });
     }
     const data = createFoodOrderSchema.parse(req.body);
     const mode = parseFoodOrderMode(data.mode);
