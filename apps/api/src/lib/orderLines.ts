@@ -12,8 +12,9 @@ const menuSelect = {
   available: true,
   stockItemId: true,
   stockPerUnit: true,
+  active: true,
   stockItem: { select: { onHand: true, active: true } },
-  category: { select: { slug: true } },
+  category: { select: { slug: true, active: true } },
 } as const;
 
 export type MenuLookupRow = {
@@ -27,8 +28,9 @@ export type MenuLookupRow = {
   available: boolean;
   stockItemId: string | null;
   stockPerUnit: number;
+  active: boolean;
   stockItem: { onHand: number; active: boolean } | null;
-  category: { slug: string } | null;
+  category: { slug: string; active: boolean } | null;
 };
 
 /** Menu rows keyed by id and by catalogKey, for pricing / GST / stock on order lines. */

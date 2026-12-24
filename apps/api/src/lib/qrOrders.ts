@@ -14,6 +14,7 @@ import { loadLiveHappyHours, priceLineForHappyHour } from './pricing';
 import { deductStockForOrder } from './stock';
 import { lookupMenuRows, outOfStockRows, stockUsesFor, type MenuLookupRow } from './orderLines';
 import { optionPicksSchema, parseMenuOptions, resolveOptionPicks } from './menuOptions';
+import { customPizzaPrice } from './pizzaPricing';
 
 const createFoodOrderItemSchema = z.object({
   name: z.string().trim().min(1).max(140),
@@ -55,6 +56,8 @@ type PricedLine = {
   item: CreateFoodOrderInput['items'][number];
   menu: MenuLookupRow | undefined;
   priced: ReturnType<typeof priceLineForHappyHour>;
+  /** Server unit price before happy hour; stored with online payments so checkout prices stick. */
+  baseUnitPrice: number;
 };
 
 export type PricedQrOrder =
@@ -62,8 +65,10 @@ export type PricedQrOrder =
   | { ok: false; status: number; body: Record<string, unknown> };
 
 /**
- * Sold-out check and server-side happy-hour pricing.
- * `at` prices with the happy hours live at that moment; `allowSoldOut` skips the stock check (already paid).
+ * Sold-out check and server-side pricing: menu items from the database, builder pizzas from pizzaPricing,
+ * then happy hour. The phone's unitPrice is ignored.
+ * `at` prices with the happy hours live at that moment. `allowSoldOut` is for orders already paid online:
+ * it skips the stock check and keeps the unit prices stored at checkout (set from this function's output).
  */
 export async function priceQrOrder(
   data: CreateFoodOrderInput,
@@ -73,8 +78,9 @@ export async function priceQrOrder(
     .map((item) => item.catalogKey)
     .filter((key): key is string => Boolean(key));
 
-  const [{ byKey: menuByKey }, holds, liveRules] = await Promise.all([
-    lookupMenuRows({ catalogKeys }),
+  // The order app sends the menu item id in catalogKey when an item has no QR key.
+  const [{ byKey, byId }, holds, liveRules] = await Promise.all([
+    lookupMenuRows({ catalogKeys, ids: catalogKeys }),
     catalogKeys.length
       ? prisma.catalogHold.findMany({
           where: { key: { in: catalogKeys }, held: true },
@@ -84,13 +90,14 @@ export async function priceQrOrder(
     loadLiveHappyHours(opts.at),
   ]);
 
-  const matched = catalogKeys.map((key) => menuByKey.get(key));
+  const menuFor = (key: string | null | undefined) => (key ? byKey.get(key) ?? byId.get(key) : undefined);
+  const matched = catalogKeys.map(menuFor);
   const blocked = [
     ...holds,
     ...matched
       .filter((row) => row && !row.available)
-      .map((row) => ({ key: row!.catalogKey!, name: row!.name })),
-    ...outOfStockRows(matched).map((row) => ({ key: row.catalogKey!, name: row.name })),
+      .map((row) => ({ key: row!.catalogKey ?? row!.id, name: row!.name })),
+    ...outOfStockRows(matched).map((row) => ({ key: row.catalogKey ?? row.id, name: row.name })),
   ];
   if (blocked.length && !opts.allowSoldOut) {
     const keys = [...new Set(blocked.map((b) => b.key))];
@@ -98,24 +105,48 @@ export async function priceQrOrder(
     return { ok: false, status: 409, body: { error: `Sold out: ${names.join(', ')}`, soldOut: keys } };
   }
 
+  const paid = Boolean(opts.allowSoldOut);
   const lines: PricedLine[] = [];
   for (const item of data.items) {
-    const menu = item.catalogKey ? menuByKey.get(item.catalogKey) : undefined;
-    let unitPrice = item.unitPrice;
+    const menu = menuFor(item.catalogKey);
+    let unitPrice: number;
+    let name = item.name;
     let description = item.description ?? null;
     let meta = item.meta ?? null;
-    // Items with option groups are priced from the menu so a choice can't be skipped or underpriced.
-    const groups = menu && item.kind === 'item' ? parseMenuOptions(menu.options) : [];
-    if (menu && groups.length && menu.price != null) {
-      const picked = resolveOptionPicks(menu.name, groups, item.options);
-      if (!picked.ok) return { ok: false, status: 400, body: { error: picked.error } };
-      unitPrice = menu.price + picked.extra;
-      description = [picked.label, description].filter(Boolean).join(' · ').slice(0, 400) || null;
-      meta = { ...(meta || {}), options: picked.picks };
+
+    if (item.kind === 'pizza') {
+      const price = customPizzaPrice(item.meta);
+      if (price == null && !paid) {
+        return { ok: false, status: 400, body: { error: 'That pizza could not be priced. Please build it again.' } };
+      }
+      unitPrice = paid ? item.unitPrice : price!;
+    } else {
+      const onMenu = menu && menu.active && menu.category?.active !== false && menu.price != null;
+      if (!onMenu && !paid) {
+        return {
+          ok: false,
+          status: 409,
+          body: { error: `${item.name} is no longer on the menu. Please refresh the menu.`, menuChanged: true },
+        };
+      }
+      unitPrice = paid || !menu ? item.unitPrice : menu.price!;
+      if (menu) name = menu.name;
+      const groups = menu ? parseMenuOptions(menu.options) : [];
+      if (menu && groups.length) {
+        const picked = resolveOptionPicks(menu.name, groups, item.options);
+        if (picked.ok) {
+          if (!paid) unitPrice += picked.extra;
+          description = [picked.label, description].filter(Boolean).join(' · ').slice(0, 400) || null;
+          meta = { ...(meta || {}), options: picked.picks };
+        } else if (!paid) {
+          return { ok: false, status: 400, body: { error: picked.error } };
+        }
+      }
     }
+
     const priced = priceLineForHappyHour(
       {
-        name: item.name,
+        name,
         description,
         quantity: item.quantity,
         unitPrice,
@@ -125,7 +156,7 @@ export async function priceQrOrder(
       liveRules,
       menu?.category?.slug || item.category || null,
     );
-    lines.push({ item, menu, priced });
+    lines.push({ item, menu, priced, baseUnitPrice: unitPrice });
   }
 
   return { ok: true, lines, total: linesTotal(lines) };

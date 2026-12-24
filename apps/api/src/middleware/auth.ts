@@ -15,7 +15,19 @@ export interface AuthedRequest extends Request<Record<string, string>> {
   admin?: AdminTokenPayload;
 }
 
-const getSecret = () => process.env.JWT_SECRET || 'good-vibes-dev-secret-change-me';
+const DEV_SECRET = 'good-vibes-dev-secret-change-me';
+const KNOWN_WEAK_SECRETS = new Set([DEV_SECRET, 'change-this-to-a-long-random-secret-in-production']);
+
+const getSecret = () => process.env.JWT_SECRET || DEV_SECRET;
+
+/** Anyone who knows the signing secret can forge an owner login, so production refuses weak ones. */
+export function jwtSecretProblem(): string | null {
+  const secret = process.env.JWT_SECRET || '';
+  if (!secret) return 'JWT_SECRET is not set';
+  if (KNOWN_WEAK_SECRETS.has(secret)) return 'JWT_SECRET is still the example value';
+  if (secret.length < 32) return 'JWT_SECRET must be at least 32 characters';
+  return null;
+}
 
 export function signAdminToken(payload: AdminTokenPayload): string {
   return jwt.sign(payload, getSecret(), { expiresIn: '7d' });

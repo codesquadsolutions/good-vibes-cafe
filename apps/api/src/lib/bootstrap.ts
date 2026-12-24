@@ -412,7 +412,9 @@ export async function ensureDefaultData() {
   }
 
   const adminCount = await prisma.adminUser.count();
-  if (adminCount === 0) {
+  if (adminCount === 0 && process.env.NODE_ENV !== 'development' && !process.env.ADMIN_PASSWORD) {
+    console.warn('No admin users and ADMIN_PASSWORD is not set: skipped creating the first admin.');
+  } else if (adminCount === 0) {
     const email = (process.env.ADMIN_EMAIL || 'admin@goodvibescafe.in').toLowerCase().trim();
     const password = process.env.ADMIN_PASSWORD || 'ChangeMe@2026';
     const name = process.env.ADMIN_NAME || 'Good Vibes Manager';

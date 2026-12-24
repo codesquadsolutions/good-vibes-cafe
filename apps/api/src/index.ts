@@ -7,11 +7,21 @@ import { ensureDefaultData } from './lib/bootstrap';
 import publicRouter from './routes/public';
 import adminRouter from './routes/admin';
 import paymentsRouter from './routes/payments';
+import { jwtSecretProblem } from './middleware/auth';
+import { rateLimit } from './lib/rateLimit';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 dotenv.config();
 
+const secretProblem = jwtSecretProblem();
+if (secretProblem && process.env.NODE_ENV !== 'development') {
+  console.error(`Refusing to start: ${secretProblem}. Set a long random JWT_SECRET in .env (openssl rand -hex 32).`);
+  process.exit(1);
+}
+
 const app = express();
+// Behind Traefik: req.ip should be the client, not the proxy (used by rate limits).
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 const port = Number(process.env.API_PORT) || 4100;
 
 const defaultCorsOrigins = [
@@ -60,6 +70,32 @@ app.get('/health', async (_req, res) => {
     db,
   });
 });
+
+const MINUTE = 60_000;
+app.post(
+  '/api/admin/login',
+  rateLimit({
+    windowMs: 15 * MINUTE,
+    max: 10,
+    message: 'Too many login attempts. Try again in 15 minutes.',
+    key: (req) => String(req.body?.email || '').toLowerCase().trim(),
+  }),
+);
+const orderLimit = rateLimit({
+  windowMs: 10 * MINUTE,
+  max: 60,
+  message: 'Too many orders from this network. Please wait a few minutes or ask the staff.',
+});
+app.post('/api/orders', orderLimit);
+app.post('/api/create-order', orderLimit);
+app.post(
+  '/api/verify-payment',
+  rateLimit({ windowMs: 10 * MINUTE, max: 60, message: 'Too many payment checks. Please wait a minute.' }),
+);
+app.post(
+  '/api/waiter-calls',
+  rateLimit({ windowMs: 10 * MINUTE, max: 60, message: 'Too many staff calls. Please wait a few minutes.' }),
+);
 
 app.use('/api', publicRouter);
 app.use('/api', paymentsRouter);

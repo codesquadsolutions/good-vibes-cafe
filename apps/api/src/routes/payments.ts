@@ -89,7 +89,10 @@ router.post('/create-order', async (req, res, next) => {
         amount,
         currency: rzpOrder.currency,
         customerPhone: data.customerPhone,
-        orderPayload: data as unknown as Prisma.InputJsonValue,
+        orderPayload: {
+          ...data,
+          items: data.items.map((item, i) => ({ ...item, unitPrice: priced.lines[i].baseUnitPrice })),
+        } as unknown as Prisma.InputJsonValue,
       },
     });
 
