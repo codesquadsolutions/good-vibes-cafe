@@ -29,6 +29,12 @@ async function main() {
     orderBy: [{ active: 'desc' }, { createdAt: 'asc' }],
   });
   const claimed = new Set<string>();
+  /** "slug|name" pairs each category will claim itself, so another category can't take them first. */
+  const reserved = new Set(
+    DEFAULT_MENU.flatMap((c) =>
+      c.items.flatMap((i) => [i.name, ...(i.aliases || [])].map((n) => `${c.slug}|${norm(n)}`)),
+    ),
+  );
   const stats = { created: 0, updated: 0, hidden: 0 };
   const usedKeys = new Set(items.map((i) => i.catalogKey).filter((k): k is string => Boolean(k)));
   /** Keep an existing catalogKey (admin may have linked it); otherwise derive a free one. */
@@ -66,10 +72,11 @@ async function main() {
     for (const [index, item] of cat.items.entries()) {
       const names = new Set([item.name, ...(item.aliases || [])].map(norm));
       const candidates = items.filter((i) => !claimed.has(i.id) && names.has(norm(i.name)));
+      const movable = candidates.filter((i) => !reserved.has(`${i.category.slug}|${norm(i.name)}`));
       const match =
         candidates.find((i) => i.category.slug === cat.slug) ??
-        candidates.find((i) => managedSlugs.has(i.category.slug)) ??
-        candidates[0];
+        movable.find((i) => managedSlugs.has(i.category.slug)) ??
+        movable[0];
 
       const data = {
         name: item.name,
