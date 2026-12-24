@@ -20,15 +20,10 @@
     "build:admin": "npm run build --workspace=@goodvibes/admin",
     "build": "npm run build:api && npm run build:site && npm run build:admin",
     "media:build": "npm run media --workspace=@goodvibes/cafe-site",
-    "db:local": "node scripts/local-postgres.mjs",
-    "db:local:utf8": "node scripts/local-postgres-utf8.mjs",
     "db:generate": "npm run db:generate --workspace=@goodvibes/api",
     "db:push": "npm run db:push --workspace=@goodvibes/api",
     "db:seed": "npm run db:seed --workspace=@goodvibes/api",
     "db:sync-menu": "npm run db:sync-menu --workspace=@goodvibes/api --"
-  },
-  "devDependencies": {
-    "embedded-postgres": "^18.4.0-beta.17"
   },
   "engines": {
     "node": ">=20"

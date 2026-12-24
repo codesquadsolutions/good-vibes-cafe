@@ -52,22 +52,22 @@ Do **not** run `docker compose down` or bare `docker compose up -d`.
 
 ---
 
-## Local setup
+## Local setup (frontends only)
+
+The only database is production PostgreSQL on the VPS. There is no local database, and dev machines have no `DATABASE_URL`, so schema pushes, seeds and menu syncs run on the VPS only (commands above and below).
 
 ```bash
 npm install
-cp .env.example .env
-npm run db:local
-npm run db:generate
-npm run db:push
-npm run db:seed
+cp .env.example .env   # then delete the DATABASE_URL line
+npm run db:generate    # Prisma types for the API code
 ```
 
 ```bash
-npm run dev:api      # :4100
 npm run dev:site     # :5181
 npm run dev:admin    # :5182
 ```
+
+Local site/admin talk to `VITE_API_URL` (https://api.cafegoodvibes.in), i.e. **live data**: orders, menu edits and bills made from localhost are real.
 
 ---
 
