@@ -45,7 +45,13 @@ async function main() {
 
   for (const cat of DEFAULT_MENU) {
     const existingCat = await prisma.menuCategory.findUnique({ where: { slug: cat.slug } });
-    const catData = { name: cat.name, note: cat.note || null, sortOrder: cat.sortOrder, active: true };
+    const catData = {
+      name: cat.name,
+      groupName: cat.groupName || null,
+      note: cat.note || null,
+      sortOrder: cat.sortOrder,
+      active: true,
+    };
     let categoryId = existingCat?.id ?? null;
     if (!dryRun) {
       const row = await prisma.menuCategory.upsert({
@@ -69,6 +75,7 @@ async function main() {
         name: item.name,
         price: item.price ?? null,
         note: item.note || null,
+        ...(item.options ? { options: item.options } : {}),
         sortOrder: index + 1,
         active: true,
       };

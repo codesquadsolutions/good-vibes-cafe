@@ -81,7 +81,7 @@
         (i) => i.price > 0 && (i.available !== false || i.catalogKey),
       );
       if (!slug || !rows.length) return;
-      cats.push({ id: slug, name: c.name, dbCat: slug });
+      cats.push({ id: slug, name: c.name, dbCat: slug, group: c.groupName || null });
       rows.forEach((i) => {
         items.push({
           id: i.catalogKey || i.id,
@@ -92,6 +92,7 @@
           price: i.price,
           gstRate: i.gstRate != null ? i.gstRate : 5,
           gstIncl: i.priceIncludesGst === true,
+          options: Array.isArray(i.options) ? i.options : [],
           veg: true,
           pairsWith: [],
         });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
@@ -49,6 +49,7 @@ import InventoryPanel from './InventoryPanel';
 import KitchenPanel from './KitchenPanel';
 import LiveAlerts from './LiveAlerts';
 import MenuItemHistory from './MenuItemHistory';
+import MenuOptionsEditor, { optionsFromForm, optionsToForm } from './MenuOptionsEditor';
 import OrdersPanel from './OrdersPanel';
 import ReportsPanel from './ReportsPanel';
 import StationHeatBadge from './StationHeatBadge';
@@ -227,9 +228,12 @@ const EMPTY_SPACE_FORM = {
   active: true,
 };
 
+const PRESET_MENU_GROUPS = ['Beverages', 'Starters', 'Main Course', 'Desserts'];
+
 const EMPTY_MENU_CATEGORY_FORM = {
   name: '',
   slug: '',
+  groupName: '',
   note: '',
   sortOrder: 0,
   active: true,
@@ -241,6 +245,7 @@ const EMPTY_MENU_ITEM_FORM = {
   code: '',
   price: '',
   note: '',
+  options: [],
   sortOrder: 0,
   active: true,
   available: true,
@@ -619,6 +624,7 @@ export default function App() {
   const [showMenuCategoryForm, setShowMenuCategoryForm] = useState(false);
   const [editingMenuCategoryId, setEditingMenuCategoryId] = useState(null);
   const [menuCategoryForm, setMenuCategoryForm] = useState(EMPTY_MENU_CATEGORY_FORM);
+  const [customMenuGroup, setCustomMenuGroup] = useState(false);
   const [menuCategorySlugTouched, setMenuCategorySlugTouched] = useState(false);
   const [savingMenuCategory, setSavingMenuCategory] = useState(false);
   const [showMenuItemForm, setShowMenuItemForm] = useState(false);
@@ -1076,6 +1082,7 @@ export default function App() {
   const resetMenuCategoryForm = () => {
     setEditingMenuCategoryId(null);
     setMenuCategoryForm(EMPTY_MENU_CATEGORY_FORM);
+    setCustomMenuGroup(false);
     setMenuCategorySlugTouched(false);
     setShowMenuCategoryForm(false);
   };
@@ -1083,6 +1090,7 @@ export default function App() {
   const startCreateMenuCategory = () => {
     setEditingMenuCategoryId(null);
     setMenuCategoryForm(EMPTY_MENU_CATEGORY_FORM);
+    setCustomMenuGroup(false);
     setMenuCategorySlugTouched(false);
     setShowMenuItemForm(false);
     setEditingMenuItemId(null);
@@ -1094,10 +1102,12 @@ export default function App() {
     setMenuCategoryForm({
       name: category.name || '',
       slug: category.slug || '',
+      groupName: category.groupName || '',
       note: category.note || '',
       sortOrder: category.sortOrder ?? 0,
       active: category.active !== false,
     });
+    setCustomMenuGroup(false);
     setMenuCategorySlugTouched(true);
     setShowMenuItemForm(false);
     setEditingMenuItemId(null);
@@ -1125,6 +1135,7 @@ export default function App() {
       const payload = {
         name: menuCategoryForm.name.trim(),
         slug: (menuCategoryForm.slug || slugifyName(menuCategoryForm.name)).trim(),
+        groupName: menuCategoryForm.groupName.trim() || null,
         note: menuCategoryForm.note.trim() || null,
         sortOrder: Number(menuCategoryForm.sortOrder) || 0,
         active: Boolean(menuCategoryForm.active),
@@ -1256,6 +1267,7 @@ export default function App() {
       code: item.code == null ? '' : String(item.code),
       price: item.price === null || item.price === undefined ? '' : String(item.price),
       note: item.note || '',
+      options: optionsToForm(item.options),
       sortOrder: item.sortOrder ?? 0,
       active: item.active !== false,
       available: item.available !== false,
@@ -1299,6 +1311,7 @@ export default function App() {
         code: codeRaw === '' ? null : Number(codeRaw),
         price: priceRaw === '' ? null : Number(priceRaw),
         note: menuItemForm.note.trim() || null,
+        options: optionsFromForm(menuItemForm.options),
         sortOrder: Number(menuItemForm.sortOrder) || 0,
         active: Boolean(menuItemForm.active),
         available: Boolean(menuItemForm.available),
@@ -1516,6 +1529,45 @@ export default function App() {
     [menuCategories],
   );
 
+  /** Categories bucketed by their group, in sort order; ungrouped categories stand alone. */
+  const menuCategorySections = useMemo(() => {
+    const sections = [];
+    for (const cat of menuCategories) {
+      const group = (cat.groupName || '').trim();
+      const last = sections[sections.length - 1];
+      const existing = group && sections.find((s) => s.group.toLowerCase() === group.toLowerCase());
+      if (existing) existing.categories.push(cat);
+      else if (!group && last && !last.group) last.categories.push(cat);
+      else sections.push({ group, categories: [cat] });
+    }
+    return sections;
+  }, [menuCategories]);
+
+  const renderCategoryOptions = (renderOption) =>
+    menuCategorySections.map((section) =>
+      section.group ? (
+        <optgroup key={`group-${section.group}`} label={section.group}>
+          {section.categories.map(renderOption)}
+        </optgroup>
+      ) : (
+        section.categories.map(renderOption)
+      ),
+    );
+
+  const menuGroupNames = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of [...PRESET_MENU_GROUPS, ...menuCategories.map((cat) => cat.groupName)]) {
+      const name = (raw || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+    return out;
+  }, [menuCategories]);
+
   const greeting = useMemo(() => greetingForHour(new Date().getHours()), []);
   const firstName = useMemo(() => {
     const raw = (admin?.name || '').trim();
@@ -1589,6 +1641,49 @@ export default function App() {
               required
             />
           </label>
+          <div className="field">
+            <span>Parent group</span>
+            <select
+              className="select"
+              aria-label="Parent group"
+              value={
+                customMenuGroup
+                  ? '__new__'
+                  : menuGroupNames.find(
+                      (g) => g.toLowerCase() === (menuCategoryForm.groupName || '').trim().toLowerCase(),
+                    ) || ''
+              }
+              onChange={(e) => {
+                if (e.target.value === '__new__') {
+                  setCustomMenuGroup(true);
+                  updateMenuCategoryField('groupName', '');
+                } else {
+                  setCustomMenuGroup(false);
+                  updateMenuCategoryField('groupName', e.target.value);
+                }
+              }}
+            >
+              <option value="">None (top-level)</option>
+              {menuGroupNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+              <option value="__new__">+ New parent group…</option>
+            </select>
+            {customMenuGroup ? (
+              <input
+                className="input"
+                placeholder="Type new parent group name…"
+                aria-label="New parent group name"
+                value={menuCategoryForm.groupName}
+                onChange={(e) => updateMenuCategoryField('groupName', e.target.value)}
+                maxLength={80}
+                autoFocus
+                required
+              />
+            ) : null}
+          </div>
           <label className="field">
             <span>Sort order</span>
             <input
@@ -1600,7 +1695,7 @@ export default function App() {
               onChange={(e) => updateMenuCategoryField('sortOrder', e.target.value)}
             />
           </label>
-          <label className="field field-span-2">
+          <label className="field">
             <span>Note</span>
             <input
               className="input"
@@ -3531,7 +3626,7 @@ export default function App() {
                           required
                         >
                           <option value="">Select category</option>
-                          {menuCategories.map((cat) => (
+                          {renderCategoryOptions((cat) => (
                             <option key={cat.id} value={cat.id}>
                               {cat.name}
                             </option>
@@ -3604,6 +3699,10 @@ export default function App() {
                           onChange={(e) => updateMenuItemField('note', e.target.value)}
                         />
                       </label>
+                      <MenuOptionsEditor
+                        value={menuItemForm.options}
+                        onChange={(next) => updateMenuItemField('options', next)}
+                      />
                       <label className="field field-span-2">
                         <span>QR menu key (optional)</span>
                         <input
@@ -3711,7 +3810,7 @@ export default function App() {
                           aria-label="Filter by category"
                         >
                           <option value="">All categories ({menuItemCount})</option>
-                          {menuCategories.map((cat) => (
+                          {renderCategoryOptions((cat) => (
                             <option key={cat.id} value={cat.id}>
                               {cat.name} ({cat.items?.length || 0}){cat.active === false ? ' · Off' : ''}
                             </option>
@@ -3779,6 +3878,7 @@ export default function App() {
                         {menuItemGroups.map(({ category, items }) => (
                           <section key={category.id} className="billing-product-cat">
                             <h4>
+                              {category.groupName ? `${category.groupName} · ` : ''}
                               {category.name} <span>{items.length}</span>
                               {category.active === false ? <em className="menu-cat-off">Off</em> : null}
                             </h4>
@@ -3811,6 +3911,13 @@ export default function App() {
                                           {item.name}
                                         </span>
                                         <strong>{formatMenuPrice(item.price)}</strong>
+                                        {Array.isArray(item.options) && item.options.length ? (
+                                          <span className="menu-tile-options">
+                                            {item.options
+                                              .map((g) => (g.choices || []).map((c) => c.name).join(' / '))
+                                              .join(' · ')}
+                                          </span>
+                                        ) : null}
                                         {isPaused || !isAvailable || lowStock ? (
                                           <span className="menu-tile-flags">
                                             {isPaused ? <em>Paused</em> : null}
@@ -3939,7 +4046,10 @@ export default function App() {
               ) : (
                 <div className="panel table-list-panel">
                   <div className="table-list">
-                    {menuCategories.map((cat) => {
+                    {menuCategorySections.map((section, sectionIndex) => (
+                      <Fragment key={section.group ? `group-${section.group}` : `top-${sectionIndex}`}>
+                        {section.group ? <h4 className="cat-group-head">{section.group}</h4> : null}
+                    {section.categories.map((cat) => {
                       const items = cat.items || [];
                       const soldOut = items.filter((item) => item.available === false).length;
                       const paused = items.filter((item) => item.active === false).length;
@@ -4010,6 +4120,8 @@ export default function App() {
                         </div>
                       );
                     })}
+                      </Fragment>
+                    ))}
                   </div>
                 </div>
               )}

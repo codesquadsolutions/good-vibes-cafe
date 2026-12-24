@@ -29,6 +29,7 @@ import { publishCafeEvent } from '../lib/events';
 import { applyHappyHourPrice, happyHourFor, loadLiveHappyHours, priceLineForHappyHour } from '../lib/pricing';
 import { deductStockForOrder, isOutOfStock, reverseStockForOrders } from '../lib/stock';
 import { lookupMenuRows, outOfStockRows, stockUsesFor } from '../lib/orderLines';
+import { optionPicksSchema, parseMenuOptions, resolveOptionPicks } from '../lib/menuOptions';
 import { requireMenuAccess, type AuthedRequest } from '../middleware/auth';
 import { writeAudit } from '../lib/audit';
 import { isQrOrderingEnabled, setQrOrderingEnabled } from '../lib/settings';
@@ -54,6 +55,7 @@ const cartLineSchema = z.object({
   gstRate: z.coerce.number().min(0).max(40).optional(),
   priceIncludesGst: z.boolean().optional(),
   kind: z.enum(['item', 'pizza']).optional().default('item'),
+  options: optionPicksSchema.optional().nullable(),
 });
 
 const takeawaySchema = z.object({
@@ -160,15 +162,25 @@ async function resolveCartItems(items: z.infer<typeof cartLineSchema>[]) {
 
   return items.map((item) => {
     const menu = item.menuItemId ? byId.get(item.menuItemId) : undefined;
-    const basePrice = menu?.price ?? item.unitPrice ?? 0;
+    let basePrice = menu?.price ?? item.unitPrice ?? 0;
+    let description = item.description ?? null;
+    let meta: Record<string, unknown> | null = null;
+    const groups = menu ? parseMenuOptions(menu.options) : [];
+    if (menu && groups.length) {
+      const picked = resolveOptionPicks(menu.name, groups, item.options);
+      if (!picked.ok) throw new CartError(picked.error);
+      basePrice += picked.extra;
+      description = [picked.label, description].filter(Boolean).join(' · ').slice(0, 400) || null;
+      meta = { options: picked.picks };
+    }
     const priced = priceLineForHappyHour(
       {
         name: item.name || menu?.name || 'Item',
-        description: item.description ?? null,
+        description,
         quantity: item.quantity,
         unitPrice: basePrice,
         lineTotal: item.quantity * basePrice,
-        meta: null,
+        meta,
       },
       menu ? liveRules : [],
       menu?.category?.slug ?? null,
@@ -251,6 +263,7 @@ router.get('/menu', async (_req, res, next) => {
           id: cat.id,
           name: cat.name,
           slug: cat.slug,
+          groupName: cat.groupName,
           note: cat.note,
           items: cat.items
             .filter((item) => !isOutOfStock(item))
@@ -264,6 +277,7 @@ router.get('/menu', async (_req, res, next) => {
                 basePrice: item.price,
                 happyHourPercent: price !== item.price ? rule?.discountPercent ?? null : null,
                 note: item.note,
+                options: parseMenuOptions(item.options),
                 catalogKey: item.catalogKey,
                 gstRate: item.gstRate,
                 priceIncludesGst: item.priceIncludesGst,

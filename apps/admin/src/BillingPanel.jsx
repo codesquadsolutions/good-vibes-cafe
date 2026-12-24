@@ -73,6 +73,9 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   const [qrOrderingBusy, setQrOrderingBusy] = useState(false);
   const [notice, setNoticeState] = useState(null);
   const [showSettled, setShowSettled] = useState(false);
+  /** Menu item waiting for its options (Steamed / Fried…) before it goes in the cart. */
+  const [optionItem, setOptionItem] = useState(null);
+  const [optionPicks, setOptionPicks] = useState([]);
   const setNotice = (text) => setNoticeState(text ? { text, id: Date.now() } : null);
 
   const upiId = shop?.upiId || DEFAULT_UPI_ID;
@@ -182,16 +185,17 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     const isNumber = /^\d+$/.test(needle);
     const rows = [];
     for (const cat of categories) {
+      const categoryName = cat.groupName ? `${cat.groupName} · ${cat.name}` : cat.name;
       for (const item of cat.items || []) {
         if (!item.price && item.price !== 0) continue;
         const code = item.code != null ? String(item.code) : '';
         if (needle) {
           const hit = isNumber
             ? code.startsWith(needle)
-            : `${item.name} ${cat.name}`.toLowerCase().includes(needle);
+            : `${item.name} ${categoryName}`.toLowerCase().includes(needle);
           if (!hit) continue;
         }
-        rows.push({ ...item, categoryName: cat.name });
+        rows.push({ ...item, categoryName });
       }
     }
     if (isNumber) rows.sort((a, b) => (String(b.code) === needle) - (String(a.code) === needle));
@@ -281,25 +285,34 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   );
   const stagingPreview = useMemo(() => calcPreview(cart, 0), [cart]);
 
-  const addToCart = (item) => {
+  /** `picks` = chosen { group, choice, price } for items with options; omitted opens the picker. */
+  const addToCart = (item, picks) => {
     if (mode === 'dine_in' && !hasTarget) {
       onError?.('Select a table first');
       return;
     }
+    if (item.options?.length && !picks) {
+      setOptionItem(item);
+      setOptionPicks(item.options.map(() => []));
+      return;
+    }
+    const chosen = picks || [];
+    const key = [item.id, ...chosen.map((p) => `${p.group}:${p.choice}`)].join('|');
     setCart((prev) => {
-      const existing = prev.find((l) => l.menuItemId === item.id);
+      const existing = prev.find((l) => l.key === key);
       if (existing) {
-        return prev.map((l) =>
-          l.menuItemId === item.id ? { ...l, quantity: l.quantity + 1 } : l,
-        );
+        return prev.map((l) => (l.key === key ? { ...l, quantity: l.quantity + 1 } : l));
       }
       return [
         ...prev,
         {
+          key,
           menuItemId: item.id,
           name: item.name,
+          description: chosen.map((p) => p.choice).join(', ') || null,
+          options: chosen.length ? chosen.map(({ group, choice }) => ({ group, choice })) : null,
           quantity: 1,
-          unitPrice: item.price,
+          unitPrice: item.price + chosen.reduce((n, p) => n + (p.price || 0), 0),
           gstRate: item.gstRate ?? 5,
           priceIncludesGst: item.priceIncludesGst !== false,
           catalogKey: item.catalogKey,
@@ -307,6 +320,30 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
       ];
     });
     setNotice('');
+  };
+
+  const toggleOptionPick = (gi, ci) => {
+    const group = optionItem.options[gi];
+    setOptionPicks((prev) =>
+      prev.map((sel, i) => {
+        if (i !== gi) return sel;
+        if (sel.includes(ci)) return group.required && !group.multi ? sel : sel.filter((x) => x !== ci);
+        return group.multi ? [...sel, ci] : [ci];
+      }),
+    );
+  };
+
+  const missingOptionGroup = optionItem
+    ? optionItem.options.find((g, gi) => g.required && !optionPicks[gi]?.length)
+    : null;
+
+  const confirmOptions = () => {
+    if (!optionItem || missingOptionGroup) return;
+    const picks = optionItem.options.flatMap((g, gi) =>
+      (optionPicks[gi] || []).map((ci) => ({ group: g.name, choice: g.choices[ci].name, price: g.choices[ci].price || 0 })),
+    );
+    addToCart(optionItem, picks);
+    setOptionItem(null);
   };
 
   const selectTab = (sessionId) => {
@@ -361,6 +398,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           gstRate: l.gstRate,
           priceIncludesGst: l.priceIncludesGst,
           catalogKey: l.catalogKey,
+          options: l.options,
         })),
       });
       setCart([]);
@@ -423,10 +461,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     }
   };
 
-  const setQty = (menuItemId, quantity) => {
+  const setQty = (key, quantity) => {
     setCart((prev) =>
       prev
-        .map((l) => (l.menuItemId === menuItemId ? { ...l, quantity } : l))
+        .map((l) => (l.key === key ? { ...l, quantity } : l))
         .filter((l) => l.quantity > 0),
     );
   };
@@ -470,6 +508,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
             gstRate: l.gstRate,
             priceIncludesGst: l.priceIncludesGst,
             catalogKey: l.catalogKey,
+            options: l.options,
           })),
         });
       } else {
@@ -605,6 +644,58 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
         : null}
 
       {showSettled ? <SettledBillsDrawer onClose={() => setShowSettled(false)} onError={onError} /> : null}
+
+      {optionItem
+        ? createPortal(
+            <div className="history-scrim billing-options-scrim" onClick={() => setOptionItem(null)} role="presentation">
+              <div
+                className="panel billing-options-card"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Options for ${optionItem.name}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h3>{optionItem.name}</h3>
+                {optionItem.options.map((group, gi) => (
+                  <div key={group.name} className="billing-options-group">
+                    <span className="label">
+                      {group.name}
+                      {group.required ? ' · required' : ''}
+                    </span>
+                    <div className="billing-options-choices">
+                      {group.choices.map((choice, ci) => (
+                        <button
+                          key={choice.name}
+                          type="button"
+                          className={`btn ${optionPicks[gi]?.includes(ci) ? 'btn-dark' : 'btn-outline'}`}
+                          aria-pressed={optionPicks[gi]?.includes(ci) || false}
+                          onClick={() => toggleOptionPick(gi, ci)}
+                        >
+                          {choice.name}
+                          {choice.price ? ` +${money(choice.price)}` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-dark"
+                    disabled={Boolean(missingOptionGroup)}
+                    onClick={confirmOptions}
+                  >
+                    {missingOptionGroup ? `Choose ${missingOptionGroup.name.toLowerCase()}` : 'Add to cart'}
+                  </button>
+                  <button type="button" className="btn btn-outline" onClick={() => setOptionItem(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {mode === 'dine_in' ? (
         <div className="panel billing-tables-strip">
@@ -760,19 +851,20 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               </div>
               <ul className="billing-cart-lines">
                 {cart.map((line) => (
-                  <li key={line.menuItemId}>
+                  <li key={line.key}>
                     <div>
                       <strong>{line.name}</strong>
+                      {line.description ? <em>{line.description}</em> : null}
                       <span className="muted">
                         {money(line.unitPrice)} · GST {line.gstRate ?? 5}%
                       </span>
                     </div>
                     <div className="billing-qty">
-                      <button type="button" onClick={() => setQty(line.menuItemId, line.quantity - 1)}>
+                      <button type="button" onClick={() => setQty(line.key, line.quantity - 1)}>
                         −
                       </button>
                       <span>{line.quantity}</span>
-                      <button type="button" onClick={() => setQty(line.menuItemId, line.quantity + 1)}>
+                      <button type="button" onClick={() => setQty(line.key, line.quantity + 1)}>
                         +
                       </button>
                     </div>
@@ -804,11 +896,11 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
                 </div>
                 {mode === 'takeaway' ? (
                   <div className="billing-qty">
-                    <button type="button" onClick={() => setQty(line.menuItemId, line.quantity - 1)}>
+                    <button type="button" onClick={() => setQty(line.key, line.quantity - 1)}>
                       −
                     </button>
                     <span>{line.quantity}</span>
-                    <button type="button" onClick={() => setQty(line.menuItemId, line.quantity + 1)}>
+                    <button type="button" onClick={() => setQty(line.key, line.quantity + 1)}>
                       +
                     </button>
                   </div>

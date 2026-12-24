@@ -5,6 +5,7 @@ const menuSelect = {
   id: true,
   name: true,
   price: true,
+  options: true,
   catalogKey: true,
   gstRate: true,
   priceIncludesGst: true,
@@ -19,6 +20,7 @@ export type MenuLookupRow = {
   id: string;
   name: string;
   price: number | null;
+  options: unknown;
   catalogKey: string | null;
   gstRate: number;
   priceIncludesGst: boolean;

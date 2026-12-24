@@ -38,6 +38,7 @@ import { diffFields, writeAudit } from '../lib/audit';
 import { serializeWaiterCall } from '../lib/waiterCalls';
 import { MENU_IMAGE_MAX_BYTES, MENU_IMAGE_TYPES } from '../lib/menuImages';
 import { nextMenuCode } from '../lib/menuCodes';
+import { menuOptionGroupsSchema } from '../lib/menuOptions';
 
 const router = Router();
 
@@ -186,6 +187,13 @@ const offerSchema = z.object({
 const createMenuCategorySchema = z.object({
   name: z.string().trim().min(2).max(120),
   slug: slugSchema.optional(),
+  groupName: z
+    .string()
+    .trim()
+    .max(80)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v || null)),
   note: z.string().trim().max(300).nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
   active: z.boolean().optional().default(true),
@@ -208,6 +216,7 @@ const createMenuItemSchema = z.object({
   code: menuCodeSchema,
   price: menuPriceSchema,
   note: z.string().trim().max(300).nullable().optional(),
+  options: menuOptionGroupsSchema.nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
   active: z.boolean().optional().default(true),
   available: z.boolean().optional().default(true),
@@ -224,6 +233,7 @@ const MENU_ITEM_AUDIT_FIELDS = [
   'code',
   'price',
   'note',
+  'options',
   'categoryId',
   'active',
   'available',
@@ -242,6 +252,7 @@ const updateMenuItemSchema = z.object({
   code: menuCodeSchema,
   price: menuPriceSchema,
   note: z.string().trim().max(300).nullable().optional(),
+  options: menuOptionGroupsSchema.nullable().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional(),
   active: z.boolean().optional(),
   available: z.boolean().optional(),
@@ -1338,6 +1349,7 @@ router.post('/menu/categories', async (req, res, next) => {
       data: {
         name: data.name,
         slug,
+        groupName: data.groupName ?? null,
         note: data.note ?? null,
         sortOrder,
         active: data.active ?? true,
@@ -1368,6 +1380,7 @@ router.patch('/menu/categories/:id', async (req, res, next) => {
       data: {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.slug !== undefined ? { slug: data.slug } : {}),
+        ...(data.groupName !== undefined ? { groupName: data.groupName } : {}),
         ...(data.note !== undefined ? { note: data.note } : {}),
         ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
         ...(data.active !== undefined ? { active: data.active } : {}),
@@ -1435,6 +1448,7 @@ router.post('/menu/items', async (req: AuthedRequest, res, next) => {
         code,
         price: data.price ?? null,
         note: data.note ?? null,
+        options: data.options?.length ? data.options : Prisma.DbNull,
         sortOrder,
         active: data.active ?? true,
         available: data.available ?? true,
@@ -1525,6 +1539,9 @@ router.patch('/menu/items/:id', async (req: AuthedRequest, res, next) => {
         ...(code !== undefined ? { code } : {}),
         ...(data.price !== undefined ? { price: data.price } : {}),
         ...(data.note !== undefined ? { note: data.note } : {}),
+        ...(data.options !== undefined
+          ? { options: data.options?.length ? data.options : Prisma.DbNull }
+          : {}),
         ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
         ...(data.active !== undefined ? { active: data.active } : {}),
         ...(data.available !== undefined ? { available: data.available } : {}),

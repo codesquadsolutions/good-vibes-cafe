@@ -1,5 +1,7 @@
 import bcrypt from 'bcryptjs';
+import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import type { MenuOptionGroup } from './menuOptions';
 import { writeAudit } from './audit';
 import { assignMissingMenuCodes } from './menuCodes';
 
@@ -69,7 +71,20 @@ export type DefaultMenuItem = {
   price?: number | null;
   note?: string;
   aliases?: string[];
+  options?: MenuOptionGroup[];
 };
+
+const MOMO_STYLE: MenuOptionGroup[] = [
+  {
+    name: 'Style',
+    required: true,
+    multi: false,
+    choices: [
+      { name: 'Steamed', price: 0 },
+      { name: 'Fried', price: 0 },
+    ],
+  },
+];
 
 /** catalogKey the QR order app uses for sold-out, stock and happy-hour lookups. */
 export function menuItemKey(name: string): string {
@@ -84,6 +99,7 @@ export function menuItemKey(name: string): string {
 export const DEFAULT_MENU: Array<{
   slug: string;
   name: string;
+  groupName?: string;
   note?: string;
   sortOrder: number;
   items: DefaultMenuItem[];
@@ -124,9 +140,9 @@ export const DEFAULT_MENU: Array<{
     name: 'Momos (Fried / Steamed)',
     sortOrder: 3,
     items: [
-      { name: 'Mix Veg', price: 119 },
-      { name: 'Cheese & Corn', price: 129 },
-      { name: 'Paneer', price: 129 },
+      { name: 'Mix Veg', price: 119, options: MOMO_STYLE },
+      { name: 'Cheese & Corn', price: 129, options: MOMO_STYLE },
+      { name: 'Paneer', price: 129, options: MOMO_STYLE },
     ],
   },
   {
@@ -224,6 +240,7 @@ export const DEFAULT_MENU: Array<{
   {
     slug: 'coffee',
     name: 'Hot Coffee',
+    groupName: 'Beverages',
     sortOrder: 7,
     items: [
       { name: 'Espresso', price: 59 },
@@ -237,6 +254,7 @@ export const DEFAULT_MENU: Array<{
   {
     slug: 'tea',
     name: 'Hot Tea',
+    groupName: 'Beverages',
     sortOrder: 8,
     items: [
       { name: 'Masala Chai', price: 59 },
@@ -248,6 +266,7 @@ export const DEFAULT_MENU: Array<{
   {
     slug: 'ice-cream-shakes',
     name: 'Ice Cream Shakes',
+    groupName: 'Beverages',
     sortOrder: 9,
     items: [
       { name: 'Vanilla Shake', price: 89 },
@@ -260,6 +279,7 @@ export const DEFAULT_MENU: Array<{
   {
     slug: 'iced-tea-coffee',
     name: 'Iced Tea / Coffee',
+    groupName: 'Beverages',
     sortOrder: 10,
     items: [
       { name: 'Iced Lime Tea', price: 89 },
@@ -273,6 +293,7 @@ export const DEFAULT_MENU: Array<{
   {
     slug: 'thick-shakes-smoothies',
     name: 'Thick Milkshakes & Smoothies',
+    groupName: 'Beverages',
     sortOrder: 11,
     items: [
       { name: 'Oreo Thick Shake', price: 129, aliases: ['Oreo Shake'] },
@@ -286,6 +307,7 @@ export const DEFAULT_MENU: Array<{
   {
     slug: 'lemonades',
     name: 'Lemonades',
+    groupName: 'Beverages',
     sortOrder: 12,
     items: [
       { name: 'Lime Cooler', price: 69 },
@@ -414,6 +436,7 @@ export async function ensureDefaultData() {
         data: {
           slug: category.slug,
           name: category.name,
+          groupName: category.groupName || null,
           note: category.note || null,
           sortOrder: category.sortOrder,
           active: true,
@@ -423,6 +446,7 @@ export async function ensureDefaultData() {
               catalogKey: menuItemKey(item.name),
               price: item.price ?? null,
               note: item.note || null,
+              options: item.options ?? Prisma.DbNull,
               sortOrder: index + 1,
               active: true,
               gstRate: 5,
@@ -480,6 +504,50 @@ export async function ensureDefaultData() {
     });
     await writeAudit({ action: 'menu.gst_on_top', entity: 'menu_item', entityId: 'all', meta: { count } });
     console.log(`Switched ${count} menu items to GST added on top`);
+  }
+
+  // Runs once so an admin can later move a category out of its group.
+  const groupsDone = await prisma.auditLog.findFirst({
+    where: { action: 'menu.seed_groups', entity: 'menu_category' },
+    select: { id: true },
+  });
+  if (!groupsDone) {
+    let count = 0;
+    for (const category of DEFAULT_MENU) {
+      if (!category.groupName) continue;
+      const res = await prisma.menuCategory.updateMany({
+        where: { slug: category.slug, groupName: null },
+        data: { groupName: category.groupName },
+      });
+      count += res.count;
+    }
+    await writeAudit({ action: 'menu.seed_groups', entity: 'menu_category', entityId: 'all', meta: { count } });
+    if (count) console.log(`Grouped ${count} menu categories`);
+  }
+
+  // Runs once so an admin can later remove or change an item's options.
+  const optionsDone = await prisma.auditLog.findFirst({
+    where: { action: 'menu.seed_options', entity: 'menu_item' },
+    select: { id: true },
+  });
+  if (!optionsDone) {
+    let count = 0;
+    for (const category of DEFAULT_MENU) {
+      for (const item of category.items) {
+        if (!item.options?.length) continue;
+        const res = await prisma.menuItem.updateMany({
+          where: {
+            category: { slug: category.slug },
+            name: { in: [item.name, ...(item.aliases || [])], mode: 'insensitive' },
+            options: { equals: Prisma.DbNull },
+          },
+          data: { options: item.options },
+        });
+        count += res.count;
+      }
+    }
+    await writeAudit({ action: 'menu.seed_options', entity: 'menu_item', entityId: 'all', meta: { count } });
+    if (count) console.log(`Added options to ${count} menu items`);
   }
 
   const numbered = await assignMissingMenuCodes();

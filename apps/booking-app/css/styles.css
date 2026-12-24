@@ -801,6 +801,10 @@ s.was { color: var(--mute); font-weight: 500; text-decoration-thickness: 1.5px; 
 .addon:has(input:checked) { box-shadow: var(--neu-in); }
 .addon input:checked + .addon-box { background: var(--accent); color: var(--on-accent); box-shadow: none; transform: scale(1.05); }
 .addon input:focus-visible + .addon-box { outline: 2px solid var(--accent); outline-offset: 2px; }
+.addon-box.radio { border-radius: 50%; }
+.custom-sheet .label .opt-req,
+.custom-sheet .label .opt-hint { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--mute); }
+.custom-sheet .label .opt-req { color: var(--accent-text); }
 .custom-qty { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 16px; font-weight: 600; font-size: 14px; }
 .cta s.was { color: rgba(26, 22, 16, .6); font-size: 13px; }
 

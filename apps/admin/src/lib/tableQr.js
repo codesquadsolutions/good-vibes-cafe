@@ -2,7 +2,7 @@ const ORDER_BASE = (
   import.meta.env.VITE_ORDER_URL || 'https://order.cafegoodvibes.in'
 ).replace(/\/$/, '');
 
-const LOGO_URL = `${import.meta.env.BASE_URL}logo.webp`;
+const LOGO_URL = `${import.meta.env.BASE_URL}logo-transparent.png`;
 
 /**
  * Kitchen / QR floor number (1–99).
@@ -76,7 +76,7 @@ export async function downloadTableQr(table) {
 
   const QRCode = (await import('qrcode')).default;
   const size = 720;
-  const headerH = 132;
+  const headerH = 168;
   const footerH = 160;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -87,20 +87,23 @@ export async function downloadTableQr(table) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const logoSize = 88;
-  const logoPad = 36;
+  const logoH = 124;
+  const logoPad = 40;
+  const logoY = 22;
+  let logoW = logoH;
   try {
     const logo = await loadImage(LOGO_URL);
-    ctx.drawImage(logo, logoPad, 28, logoSize, logoSize);
+    logoW = Math.round((logo.width / logo.height) * logoH);
+    ctx.drawImage(logo, logoPad, logoY, logoW, logoH);
   } catch {
     // text-only brand if logo fails
   }
 
   ctx.fillStyle = '#ff5a14';
-  ctx.font = '600 34px Georgia, "Times New Roman", serif';
+  ctx.font = '600 38px Georgia, "Times New Roman", serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('Good Vibes Cafe', logoPad + logoSize + 18, 28 + logoSize / 2);
+  ctx.fillText('The Cafe Good Vibes', logoPad + logoW + 22, logoY + logoH / 2);
 
   const qrCanvas = document.createElement('canvas');
   const qrSize = size - 96;
@@ -127,7 +130,7 @@ export async function downloadTableQr(table) {
   ctx.fillStyle = '#5b6a85';
   ctx.font = '500 20px system-ui, sans-serif';
   const captionY = footerY + 44 + lines.length * 40 + 8;
-  ctx.fillText(`Scan to order · Kitchen #${n}`, size / 2, captionY);
+  ctx.fillText(`Scan to order · Table ${n}`, size / 2, captionY);
 
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not export QR'))), 'image/png');

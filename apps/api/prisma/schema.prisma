@@ -136,6 +136,8 @@ model MenuCategory {
   id        String     @id @default(uuid())
   slug      String     @unique
   name      String
+  /// Parent heading this category sits under (e.g. "Beverages"). Null = top level.
+  groupName String?    @map("group_name")
   note      String?
   sortOrder Int        @default(0) @map("sort_order")
   active    Boolean    @default(true)
@@ -155,6 +157,8 @@ model MenuItem {
   code             Int?         @unique
   price            Int?
   note             String?
+  /// Option groups the customer picks from, e.g. [{ name: "Style", required: true, multi: false, choices: [{ name: "Steamed", price: 0 }, { name: "Fried", price: 0 }] }]
+  options          Json?
   sortOrder        Int          @default(0) @map("sort_order")
   active           Boolean      @default(true)
   /// false = 86'd / sold out (still on menu, not orderable)

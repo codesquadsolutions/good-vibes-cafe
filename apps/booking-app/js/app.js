@@ -655,7 +655,16 @@
   }
 
   function upsellEligible(m) {
-    return !!(m && !isHeld(m.id) && !cartHasItem(m.id));
+    return !!(m && !isHeld(m.id) && !cartHasItem(m.id) && !hasOptions(m));
+  }
+
+  /** Items with admin option groups (Steamed / Fried…) always go through the customise sheet. */
+  function hasOptions(m) {
+    return !!(m && Array.isArray(m.options) && m.options.length);
+  }
+
+  function canCustomiseItem(m) {
+    return !!(m && !m.preset && (hasOptions(m) || (ADDONS[m.cat] || []).length > 0));
   }
 
   function pickFromIds(ids, limit, out, seen) {
@@ -1172,18 +1181,31 @@
     { id: 'starters', name: 'Starters', cats: ['my-start-off', 'momos'] },
     { id: 'mains', name: 'Main Course', cats: ['pizza', 'thin-crust-pizzas', 'pasta', 'burgers', 'sandwich'] },
     { id: 'dessert', name: 'Desserts', cats: ['sweet-endings'] },
-    { id: 'drinks', name: 'Drinks', cats: ['coffee', 'tea', 'iced-tea-coffee', 'thirst-quenchers', 'lemonades', 'ice-cream-shakes', 'thick-shakes-smoothies'] },
+    { id: 'drinks', name: 'Beverages', cats: ['coffee', 'tea', 'iced-tea-coffee', 'thirst-quenchers', 'lemonades', 'ice-cream-shakes', 'thick-shakes-smoothies'] },
   ];
 
-  /** Admin categories folded into the menu's display groups; unknown categories get their own group at the end. */
+  /**
+   * Admin categories folded into the menu's display groups. A category's admin group
+   * ("Beverages") wins over MENU_GROUPS; ungrouped unknown categories get their own group at the end.
+   */
   function menuGroups() {
-    const used = new Set();
-    const groups = MENU_GROUPS.map((g) => {
-      const cats = g.cats.map((id) => CATS.find((c) => c.id === id)).filter(Boolean);
-      cats.forEach((c) => used.add(c.id));
-      return { id: g.id, name: g.name, cats };
-    });
-    CATS.filter((c) => !used.has(c.id)).forEach((c) => groups.push({ id: c.id, name: c.name, cats: [c] }));
+    const groups = MENU_GROUPS.map((g) => ({ id: g.id, name: g.name, cats: [] }));
+    const known = MENU_GROUPS.flatMap((g) => g.cats);
+    const rank = (c) => { const i = known.indexOf(c.id); return i < 0 ? known.length : i; };
+    const groupFor = (c) => {
+      if (c.group) {
+        const name = String(c.group).trim();
+        let g = groups.find((x) => x.name.toLowerCase() === name.toLowerCase());
+        if (!g) groups.push(g = { id: 'g-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, cats: [] });
+        return g;
+      }
+      const preset = MENU_GROUPS.find((x) => x.cats.includes(c.id));
+      if (preset) return groups.find((x) => x.id === preset.id);
+      const own = { id: c.id, name: c.name, cats: [] };
+      groups.push(own);
+      return own;
+    };
+    [...CATS].sort((a, b) => rank(a) - rank(b)).forEach((c) => groupFor(c).cats.push(c));
     return groups.filter((g) => g.cats.length);
   }
 
@@ -1280,7 +1302,7 @@
       const row = e.target.closest('.item[data-item]');
       if (row && !row.dataset.held && !e.target.closest('.item-stepper, .add-btn')) {
         const m = MENU.find((x) => x.id === row.dataset.item);
-        if (m && (ADDONS[m.cat] || []).length) openCustomise(m.id);
+        if (canCustomiseItem(m)) openCustomise(m.id);
       }
     });
   }
@@ -1308,6 +1330,9 @@
     if (held) {
       return `<button class="add-btn" aria-label="Unavailable" disabled>Sold out</button>`;
     }
+    if (hasOptions(m)) {
+      return `<button class="add-btn" data-custom="${m.id}" aria-label="Add ${esc(m.name)}">ADD<i>+</i></button>`;
+    }
     const qty = cartQtyForMenuId(m.id);
     if (qty > 0) {
       return `<div class="stepper item-stepper" role="group" aria-label="Quantity for ${esc(m.name)}">
@@ -1321,7 +1346,7 @@
 
   function itemHtml(m) {
     const held = isHeld(m.id) || (m.preset && isHeld(m.preset));
-    const canCustomise = !held && !m.preset && (ADDONS[m.cat] || []).length > 0;
+    const canCustomise = !held && canCustomiseItem(m);
     const customised = canCustomise ? customisedQty(m.id) : 0;
     return `<div class="item${held ? ' sold-out' : ''}${canCustomise ? ' has-addons' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
       <div class="info">
@@ -1331,6 +1356,11 @@
         <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div>
         ${canCustomise ? `<button type="button" class="custom-link" data-custom="${m.id}">Customise${customised ? ` · ${customised} in order` : ''}</button>` : ''}</div>
       <div class="media"><div class="em">${m.emoji}</div>${itemControlsHtml(m, held)}${canCustomise ? '<small>customisable</small>' : ''}</div></div>`;
+  }
+
+  /** Chosen options ("Fried") then add-ons, for cart and order summaries. */
+  function lineDesc(l) {
+    return [l.optLabel, l.desc].filter(Boolean).join(' \u00B7 ');
   }
 
   function customisedQty(id) {
@@ -1345,15 +1375,39 @@
     if (!m) return;
     if (isHeld(m.id)) return toast('That item is 86\'d right now');
     const addons = ADDONS[m.cat] || [];
+    const groups = hasOptions(m) ? m.options : [];
     const picked = new Set();
+    /** group index → Set of choice indexes */
+    const optPicked = groups.map(() => new Set());
     let qty = 1;
 
-    const unitFull = () => m.price + addons.filter((a) => picked.has(a.id)).reduce((n, a) => n + a.price, 0);
+    const chosenOpts = () => {
+      const out = [];
+      groups.forEach((g, gi) => g.choices.forEach((c, ci) => {
+        if (optPicked[gi].has(ci)) out.push({ group: g.name, choice: c.name, price: c.price || 0 });
+      }));
+      return out;
+    };
+    const missingGroup = () => groups.find((g, gi) => g.required && !optPicked[gi].size);
+    const unitFull = () => m.price
+      + chosenOpts().reduce((n, o) => n + o.price, 0)
+      + addons.filter((a) => picked.has(a.id)).reduce((n, a) => n + a.price, 0);
     const ctaHtml = () => {
+      const missing = missingGroup();
+      if (missing) return `<span>Choose ${esc(missing.name.toLowerCase())}</span>`;
       const full = unitFull() * qty;
       const now = happyPrice(unitFull(), m.cat) * qty;
       return `<span>Add ${qty > 1 ? qty + ' \u00D7 ' : ''}${esc(m.name)}</span><span class="r">${now !== full ? `<s class="was">${money(full)}</s> ` : ''}${money(now)}</span>`;
     };
+    const groupsHtml = groups.map((g, gi) => `
+        <div class="label">${esc(g.name)}${g.required ? ' <span class="opt-req">Required</span>' : ''}${g.multi ? ' <span class="opt-hint">Pick any</span>' : ''}</div>
+        <div class="addon-list">${g.choices.map((c, ci) => `
+          <label class="addon">
+            <input type="${g.multi ? 'checkbox' : 'radio'}" name="opt-${gi}" data-g="${gi}" value="${ci}">
+            <span class="addon-box${g.multi ? '' : ' radio'}" aria-hidden="true">${I.check}</span>
+            <span class="addon-name">${esc(c.name)}</span>
+            <span class="addon-price">${c.price ? '+' + money(c.price) : ''}</span>
+          </label>`).join('')}</div>`).join('');
 
     const o = openSheet(`
       <div class="custom-sheet">
@@ -1361,7 +1415,8 @@
           <div class="custom-em">${m.emoji}</div>
           <div><h3>${esc(m.name)}</h3><p>${esc(m.desc)}</p><div class="price">${priceHtml(m.price, m.cat)}</div></div>
         </div>
-        <div class="label">Make it yours</div>
+        ${groupsHtml}
+        ${addons.length ? '<div class="label">Make it yours</div>' : ''}
         <div class="addon-list">${addons.map((a) => `
           <label class="addon">
             <input type="checkbox" value="${a.id}">
@@ -1377,29 +1432,46 @@
       </div>`);
     const sheet = $('.sheet', o);
     const cta = $('#custom-add', sheet);
-    sheet.addEventListener('change', (e) => {
-      const box = e.target.closest('input[type="checkbox"]');
-      if (!box) return;
-      if (box.checked) picked.add(box.value); else picked.delete(box.value);
+    const syncCta = () => {
       cta.innerHTML = ctaHtml();
+      cta.classList.toggle('live', !missingGroup());
+    };
+    syncCta();
+    sheet.addEventListener('change', (e) => {
+      const input = e.target.closest('input[type="checkbox"], input[type="radio"]');
+      if (!input) return;
+      if (input.dataset.g != null) {
+        const set = optPicked[Number(input.dataset.g)];
+        if (input.type === 'radio') set.clear();
+        if (input.checked) set.add(Number(input.value)); else set.delete(Number(input.value));
+      } else if (input.checked) picked.add(input.value);
+      else picked.delete(input.value);
+      syncCta();
     });
     sheet.addEventListener('click', (e) => {
       const step = e.target.closest('[data-cq]');
       if (step) {
         qty = Math.max(1, Math.min(20, qty + Number(step.dataset.cq)));
         $('#cq', sheet).textContent = qty;
-        cta.innerHTML = ctaHtml();
+        syncCta();
         return;
       }
       if (!e.target.closest('#custom-add')) return;
+      const missing = missingGroup();
+      if (missing) return toast(`Choose ${esc(missing.name.toLowerCase())} first`);
       const chosen = addons.filter((a) => picked.has(a.id));
       const ids = chosen.map((a) => a.id).sort();
+      const opts = chosenOpts();
+      const optKey = opts.map((o) => o.group + ':' + o.choice).join('+');
+      const keyParts = [optKey && 'o:' + optKey, ids.join('+')].filter(Boolean);
       addLine({
-        key: ids.length ? m.id + '|' + ids.join('+') : lineKeyForMenuId(m.id),
+        key: keyParts.length ? m.id + '|' + keyParts.join('|') : lineKeyForMenuId(m.id),
         kind: 'item',
         itemId: m.id,
         cat: m.cat,
         name: m.name,
+        optLabel: opts.map((o) => o.choice).join(', '),
+        opts: opts.length ? opts.map((o) => ({ group: o.group, choice: o.choice })) : undefined,
         desc: chosen.map((a) => a.name).join(', '),
         emoji: m.emoji,
         price: unitFull(),
@@ -1448,6 +1520,7 @@
     if (isHeld(id)) return toast('That item is 86\'d right now');
     const m = MENU.find(x => x.id === id);
     if (!m) return;
+    if (hasOptions(m)) return openCustomise(id);
     addLine({
       key: lineKeyForMenuId(id),
       kind: 'item',
@@ -1780,7 +1853,7 @@
       const lines = S.cart.map((l, i) => `
         <div class="line">
           <div class="thumb${l.kind === 'pizza' ? '' : ' sq'}">${l.kind === 'pizza' ? Pizza.svg(l.toppings, { baked: true }) : l.emoji}</div>
-          <div class="info"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}<div class="pr">${priceHtml(l.price, lineCat(l), l.qty)}</div></div>
+          <div class="info"><div class="nm">${esc(l.name)}</div>${lineDesc(l) ? `<div class="ds">${esc(lineDesc(l))}</div>` : ''}<div class="pr">${priceHtml(l.price, lineCat(l), l.qty)}</div></div>
           <div class="stepper"><button data-q="-1" data-i="${i}" aria-label="Less">${I.minus}</button><span>${l.qty}</span><button data-q="1" data-i="${i}" aria-label="More">${I.plus}</button></div>
           <div class="line-sug">${l.note || noteOpen.has(lineKey(l, i)) ? sugInputHtml(l, i) : sugBtnHtml(i)}</div>
         </div>`).join('');
@@ -1946,6 +2019,7 @@
           kind: l.kind === 'pizza' ? 'pizza' : 'item',
           catalogKey: l.itemId || (l.meta && l.meta.presetId) || null,
           category: dbCatFor(lineCat(l)),
+          options: l.opts || null,
           meta: {
             emoji: l.emoji || null,
             size: l.size || null,
@@ -2022,7 +2096,7 @@
     const modeLine = o.mode === 'pickup' ? 'Show this number at the counter' : o.mode === 'dine' ? (o.table ? `Table ${o.table} \u00B7 we'll bring it over` : 'Dine in \u00B7 show this number when you arrive') : 'Delivery \u00B7 ' + esc(o.address);
     const steps = ['sent', 'preparing', 'ready'];
     const receipt = o.items.map(l => `
-      <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${l.desc ? `<div class="ds">${esc(l.desc)}</div>` : ''}${l.note && l.note.trim() ? `<div class="ds">Note: ${esc(l.note.trim())}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
+      <div class="r"><span class="q">${l.qty}\u00D7</span><div style="flex:1;min-width:0"><div class="nm">${esc(l.name)}</div>${lineDesc(l) ? `<div class="ds">${esc(lineDesc(l))}</div>` : ''}${l.note && l.note.trim() ? `<div class="ds">Note: ${esc(l.note.trim())}</div>` : ''}</div><span class="p">${money(l.price * l.qty)}</span></div>`).join('');
     const itemsSum = o.items.reduce((n, l) => n + l.price * l.qty, 0);
     const gstLine = o.total > itemsSum
       ? `<div class="r"><span class="q"></span><div style="flex:1;min-width:0"><div class="nm">GST</div></div><span class="p">${money(o.total - itemsSum)}</span></div>`

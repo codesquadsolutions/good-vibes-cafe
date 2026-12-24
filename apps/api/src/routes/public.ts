@@ -17,6 +17,7 @@ import { verifyPhoneToken } from '../lib/phoneAuth';
 import { createFoodOrderSchema, isPrepayOrder, placeQrOrder, priceQrOrder } from '../lib/qrOrders';
 import { serializeWaiterCall } from '../lib/waiterCalls';
 import { menuItemImagePath } from '../lib/menuImages';
+import { parseMenuOptions } from '../lib/menuOptions';
 import { isQrOrderingEnabled, QR_ORDERING_PAUSED_MESSAGE } from '../lib/settings';
 
 const router = Router();
@@ -76,6 +77,7 @@ router.get('/menu', async (_req, res, next) => {
         id: true,
         slug: true,
         name: true,
+        groupName: true,
         note: true,
         sortOrder: true,
         items: {
@@ -87,6 +89,7 @@ router.get('/menu', async (_req, res, next) => {
             code: true,
             price: true,
             note: true,
+            options: true,
             sortOrder: true,
             available: true,
             catalogKey: true,
@@ -102,6 +105,7 @@ router.get('/menu', async (_req, res, next) => {
         ...cat,
         items: cat.items.map(({ imageUpdatedAt, ...item }) => ({
           ...item,
+          options: parseMenuOptions(item.options),
           imageUrl: menuItemImagePath({ id: item.id, imageUpdatedAt }),
         })),
       })),

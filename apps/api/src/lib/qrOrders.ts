@@ -13,6 +13,7 @@ import { grossRupees } from './billing';
 import { loadLiveHappyHours, priceLineForHappyHour } from './pricing';
 import { deductStockForOrder } from './stock';
 import { lookupMenuRows, outOfStockRows, stockUsesFor, type MenuLookupRow } from './orderLines';
+import { optionPicksSchema, parseMenuOptions, resolveOptionPicks } from './menuOptions';
 
 const createFoodOrderItemSchema = z.object({
   name: z.string().trim().min(1).max(140),
@@ -23,6 +24,8 @@ const createFoodOrderItemSchema = z.object({
   catalogKey: z.string().trim().max(80).optional().nullable(),
   /** Menu category slug from the QR app, used for happy-hour matching when the item isn't linked by catalogKey. */
   category: z.string().trim().max(80).optional().nullable(),
+  /** Picks for the menu item's option groups (Steamed / Fried…). */
+  options: optionPicksSchema.optional().nullable(),
   meta: z.record(z.any()).optional().nullable(),
 });
 
@@ -95,22 +98,35 @@ export async function priceQrOrder(
     return { ok: false, status: 409, body: { error: `Sold out: ${names.join(', ')}`, soldOut: keys } };
   }
 
-  const lines = data.items.map((item) => {
+  const lines: PricedLine[] = [];
+  for (const item of data.items) {
     const menu = item.catalogKey ? menuByKey.get(item.catalogKey) : undefined;
+    let unitPrice = item.unitPrice;
+    let description = item.description ?? null;
+    let meta = item.meta ?? null;
+    // Items with option groups are priced from the menu so a choice can't be skipped or underpriced.
+    const groups = menu && item.kind === 'item' ? parseMenuOptions(menu.options) : [];
+    if (menu && groups.length && menu.price != null) {
+      const picked = resolveOptionPicks(menu.name, groups, item.options);
+      if (!picked.ok) return { ok: false, status: 400, body: { error: picked.error } };
+      unitPrice = menu.price + picked.extra;
+      description = [picked.label, description].filter(Boolean).join(' · ').slice(0, 400) || null;
+      meta = { ...(meta || {}), options: picked.picks };
+    }
     const priced = priceLineForHappyHour(
       {
         name: item.name,
-        description: item.description ?? null,
+        description,
         quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        lineTotal: item.quantity * item.unitPrice,
-        meta: item.meta ?? null,
+        unitPrice,
+        lineTotal: item.quantity * unitPrice,
+        meta,
       },
       liveRules,
       menu?.category?.slug || item.category || null,
     );
-    return { item, menu, priced };
-  });
+    lines.push({ item, menu, priced });
+  }
 
   return { ok: true, lines, total: linesTotal(lines) };
 }
