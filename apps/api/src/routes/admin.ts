@@ -33,7 +33,8 @@ import billingRouter from './billing';
 import opsRouter from './ops';
 import reportsRouter from './reports';
 import { publishCafeEvent, subscribeCafeEvents } from '../lib/events';
-import { reverseStockForOrders } from '../lib/stock';
+import { restockOrderLine, reverseStockForOrders } from '../lib/stock';
+import { grossRupees, toLineInputs } from '../lib/billing';
 import { diffFields, writeAudit } from '../lib/audit';
 import { serializeWaiterCall } from '../lib/waiterCalls';
 import { MENU_IMAGE_MAX_BYTES, MENU_IMAGE_TYPES } from '../lib/menuImages';
@@ -1810,6 +1811,90 @@ router.patch('/orders/:id', async (req: AuthedRequest, res, next) => {
       }
       return row;
     });
+    const payload = serializeFoodOrder(updated);
+    publishCafeEvent('order.updated', { order: payload, source: 'admin' });
+    if (updated.sessionId) publishCafeEvent('session.updated', { sessionId: updated.sessionId });
+    res.json({ order: payload });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/orders/:id/items/:itemId', async (req: AuthedRequest, res, next) => {
+  try {
+    const existing = await prisma.foodOrder.findUnique({
+      where: { id: req.params.id },
+      include: {
+        ...orderWithSessionInclude,
+        onlinePayment: { select: { status: true } },
+      },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    const item = existing.items.find((row) => row.id === req.params.itemId);
+    if (!item) {
+      return res.status(404).json({ error: 'Item not found on this order' });
+    }
+    if (existing.status === FoodOrderStatus.CANCELLED) {
+      return res.status(409).json({ error: 'Cancelled orders cannot be edited' });
+    }
+    if (existing.onlinePayment) {
+      return res.status(409).json({ error: 'Paid online orders cannot be edited' });
+    }
+    if (
+      existing.session &&
+      existing.session.status !== TableSessionStatus.OPEN &&
+      existing.session.status !== TableSessionStatus.BILL_REQUESTED
+    ) {
+      return res.status(409).json({ error: 'This tab is no longer open' });
+    }
+
+    const remaining = existing.items.filter((row) => row.id !== item.id);
+    const nextTotal = remaining.length ? grossRupees(toLineInputs(remaining)) : 0;
+    const cancelTicket = remaining.length === 0;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.foodOrderItem.delete({ where: { id: item.id } });
+      if (cancelTicket) {
+        const row = await tx.foodOrder.update({
+          where: { id: existing.id },
+          data: {
+            total: 0,
+            status: FoodOrderStatus.CANCELLED,
+            ...statusTimestamps(FoodOrderStatus.CANCELLED),
+          },
+          include: orderWithSessionInclude,
+        });
+        await reverseStockForOrders(tx, [existing.id], req.admin?.name);
+        return row;
+      }
+      await restockOrderLine(tx, {
+        orderId: existing.id,
+        catalogKey: item.catalogKey,
+        quantity: item.quantity,
+        createdBy: req.admin?.name,
+      });
+      return tx.foodOrder.update({
+        where: { id: existing.id },
+        data: { total: nextTotal },
+        include: orderWithSessionInclude,
+      });
+    });
+
+    await writeAudit({
+      actor: req.admin,
+      action: 'order.item_delete',
+      entity: 'food_order',
+      entityId: existing.id,
+      meta: {
+        itemId: item.id,
+        name: item.name,
+        quantity: item.quantity,
+        cancelledTicket: cancelTicket,
+      },
+    });
+
     const payload = serializeFoodOrder(updated);
     publishCafeEvent('order.updated', { order: payload, source: 'admin' });
     if (updated.sessionId) publishCafeEvent('session.updated', { sessionId: updated.sessionId });

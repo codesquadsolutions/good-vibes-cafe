@@ -11,9 +11,19 @@ const prisma_1 = require("./lib/prisma");
 const bootstrap_1 = require("./lib/bootstrap");
 const public_1 = __importDefault(require("./routes/public"));
 const admin_1 = __importDefault(require("./routes/admin"));
+const payments_1 = __importDefault(require("./routes/payments"));
+const auth_1 = require("./middleware/auth");
+const rateLimit_1 = require("./lib/rateLimit");
 dotenv_1.default.config({ path: path_1.default.resolve(__dirname, '../../../.env') });
 dotenv_1.default.config();
+const secretProblem = (0, auth_1.jwtSecretProblem)();
+if (secretProblem && process.env.NODE_ENV !== 'development') {
+    console.error(`Refusing to start: ${secretProblem}. Set a long random JWT_SECRET in .env (openssl rand -hex 32).`);
+    process.exit(1);
+}
 const app = (0, express_1.default)();
+// Behind Traefik: req.ip should be the client, not the proxy (used by rate limits).
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 const port = Number(process.env.API_PORT) || 4100;
 const defaultCorsOrigins = [
     'http://localhost:5173',
@@ -56,7 +66,24 @@ app.get('/health', async (_req, res) => {
         db,
     });
 });
+const MINUTE = 60_000;
+app.post('/api/admin/login', (0, rateLimit_1.rateLimit)({
+    windowMs: 15 * MINUTE,
+    max: 10,
+    message: 'Too many login attempts. Try again in 15 minutes.',
+    key: (req) => String(req.body?.email || '').toLowerCase().trim(),
+}));
+const orderLimit = (0, rateLimit_1.rateLimit)({
+    windowMs: 10 * MINUTE,
+    max: 60,
+    message: 'Too many orders from this network. Please wait a few minutes or ask the staff.',
+});
+app.post('/api/orders', orderLimit);
+app.post('/api/create-order', orderLimit);
+app.post('/api/verify-payment', (0, rateLimit_1.rateLimit)({ windowMs: 10 * MINUTE, max: 60, message: 'Too many payment checks. Please wait a minute.' }));
+app.post('/api/waiter-calls', (0, rateLimit_1.rateLimit)({ windowMs: 10 * MINUTE, max: 60, message: 'Too many staff calls. Please wait a few minutes.' }));
 app.use('/api', public_1.default);
+app.use('/api', payments_1.default);
 app.use('/api/admin', admin_1.default);
 app.use((err, _req, res, _next) => {
     if (err && typeof err === 'object' && 'issues' in err) {

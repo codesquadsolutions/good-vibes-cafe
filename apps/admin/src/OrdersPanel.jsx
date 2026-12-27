@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Ban, CircleDollarSign, Pencil, Printer, ShoppingBag } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Ban, CircleDollarSign, MoreVertical, Pencil, Printer, ShoppingBag } from 'lucide-react';
 import { adminApi } from './lib/api';
 import { useLiveRefresh } from './lib/realtime';
 import { printKitchenTicket, printOrderBill, printSettledBill } from './lib/printReceipt';
@@ -46,6 +46,55 @@ function statusLabel(status) {
   return status || '—';
 }
 
+function OrderActionMenu({ label, open, disabled, onToggle, onClose, onDelete, dropDown }) {
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointer = (e) => {
+      if (!menuRef.current?.contains(e.target)) onClose();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose]);
+
+  return (
+    <div className={`order-item-menu${dropDown ? ' drop-down' : ''}`} ref={menuRef}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-icon order-item-menu-btn"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={onToggle}
+      >
+        <MoreVertical size={16} />
+      </button>
+      {open ? (
+        <div className="ticket-menu-pop order-item-menu-pop" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="ticket-menu-item danger"
+            disabled={disabled}
+            onClick={onDelete}
+          >
+            Delete
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function OrdersPanel({ onError, onSettleSession }) {
   const [orders, setOrders] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -56,6 +105,10 @@ export default function OrdersPanel({ onError, onSettleSession }) {
   const [loading, setLoading] = useState(true);
   const [selectedKey, setSelectedKey] = useState(null);
   const [shop, setShop] = useState(null);
+  const [openItemMenuId, setOpenItemMenuId] = useState('');
+  const [deletingItemId, setDeletingItemId] = useState('');
+  const [openRowMenuKey, setOpenRowMenuKey] = useState('');
+  const [deletingRowKey, setDeletingRowKey] = useState('');
 
   const load = async ({ silent } = {}) => {
     try {
@@ -246,6 +299,61 @@ export default function OrdersPanel({ onError, onSettleSession }) {
   const printRowBill = (row) =>
     row.kind === 'session' ? printSessionBill(row.session) : printFoodOrderBill(row.order);
 
+  const deleteLineItem = async (item) => {
+    if (!item?.id || !item.orderId) {
+      onError?.('Could not find that item on the order');
+      return;
+    }
+    const lastOnTicket =
+      (orders.find((order) => order.id === item.orderId)?.items || []).length <= 1;
+    const extra = lastOnTicket ? ' This is the last item, so the ticket will be cancelled.' : '';
+    const ok = window.confirm(
+      `Remove ${item.quantity}× ${item.name} from this order?${extra}`,
+    );
+    if (!ok) return;
+    try {
+      setDeletingItemId(item.id);
+      setOpenItemMenuId('');
+      await adminApi.deleteFoodOrderItem(item.orderId, item.id);
+      await load();
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not delete item');
+    } finally {
+      setDeletingItemId('');
+    }
+  };
+
+  const deleteOrderRow = async (row) => {
+    const isSession = row.kind === 'session';
+    const label = isSession
+      ? `Table ${row.tableNumber}`
+      : `${modeLabel(row.order.mode, row.order.tableNumber)} #${row.order.number}`;
+    const ok = window.confirm(
+      isSession
+        ? `Delete ${label} order? All items on this tab will be cancelled.`
+        : `Delete ${label}? This order will be cancelled.`,
+    );
+    if (!ok) return;
+    try {
+      setDeletingRowKey(row.key);
+      setOpenRowMenuKey('');
+      if (isSession) {
+        const tickets = (row.tickets || []).filter((ticket) => ticket.status !== 'cancelled');
+        for (const ticket of tickets) {
+          await adminApi.updateFoodOrder(ticket.id, { status: 'cancelled' });
+        }
+        await adminApi.billingCancelSession(row.id, { reason: 'Deleted from orders' });
+      } else {
+        await adminApi.updateFoodOrder(row.order.id, { status: 'cancelled' });
+      }
+      await load();
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Could not delete order');
+    } finally {
+      setDeletingRowKey('');
+    }
+  };
+
   if (selected) {
     const isSession = selected.kind === 'session';
     const title = isSession
@@ -255,7 +363,16 @@ export default function OrdersPanel({ onError, onSettleSession }) {
       ? `${selected.code} · ${formatDateTime(selected.createdAt)}`
       : `#${selected.order.number} · ${formatDateTime(selected.order.createdAt)}`;
     const rowStatus = isSession ? selected.status : selected.order.status;
-    const items = isSession ? selected.items || [] : selected.order.items || [];
+    const items = isSession
+      ? (selected.tickets || [])
+          .filter((ticket) => ticket.status !== 'cancelled')
+          .flatMap((ticket) =>
+            (ticket.items || []).map((item) => ({ ...item, orderId: ticket.id })),
+          )
+      : (selected.order.items || []).map((item) => ({ ...item, orderId: selected.order.id }));
+    const canEditItems = isSession
+      ? selected.status === 'open' || selected.status === 'bill_requested'
+      : selected.order.status !== 'cancelled';
     const total = isSession ? selected.total : selected.order.total;
     const customerName = isSession
       ? selected.customerName || 'Guest'
@@ -478,7 +595,10 @@ export default function OrdersPanel({ onError, onSettleSession }) {
             <ul>
               {items.length ? (
                 items.map((item, index) => (
-                  <li key={item.id || `${item.name}-${index}`}>
+                  <li
+                    key={item.id || `${item.name}-${index}`}
+                    className={openItemMenuId === item.id ? 'has-menu' : undefined}
+                  >
                     <span className="order-modal-qty">{item.quantity}×</span>
                     <span className="order-modal-copy">
                       <strong>{item.name}</strong>
@@ -490,6 +610,18 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                           item.lineTotal ?? Number(item.price || 0) * Number(item.quantity || 0),
                         )}
                       </span>
+                    ) : null}
+                    {canEditItems && item.id ? (
+                      <OrderActionMenu
+                        label={`${item.name} options`}
+                        open={openItemMenuId === item.id}
+                        disabled={deletingItemId === item.id}
+                        onToggle={() =>
+                          setOpenItemMenuId((current) => (current === item.id ? '' : item.id))
+                        }
+                        onClose={() => setOpenItemMenuId('')}
+                        onDelete={() => deleteLineItem(item)}
+                      />
                     ) : null}
                   </li>
                 ))
@@ -578,9 +710,35 @@ export default function OrdersPanel({ onError, onSettleSession }) {
         ) : (
           <div className="orders-list-table" role="list">
             {billRows.map((row) => {
+              const canDelete =
+                row.kind === 'session'
+                  ? row.status === 'open' || row.status === 'bill_requested'
+                  : row.order.status !== 'cancelled';
+              const rowMenu = canDelete ? (
+                <OrderActionMenu
+                  label={
+                    row.kind === 'session'
+                      ? `Table ${row.tableNumber} options`
+                      : `Order #${row.order.number} options`
+                  }
+                  open={openRowMenuKey === row.key}
+                  disabled={deletingRowKey === row.key}
+                  dropDown
+                  onToggle={() =>
+                    setOpenRowMenuKey((current) => (current === row.key ? '' : row.key))
+                  }
+                  onClose={() => setOpenRowMenuKey('')}
+                  onDelete={() => deleteOrderRow(row)}
+                />
+              ) : null;
+
               if (row.kind === 'session') {
                 return (
-                  <div key={row.key} className="orders-list-row" role="listitem">
+                  <div
+                    key={row.key}
+                    className={`orders-list-row${openRowMenuKey === row.key ? ' has-menu' : ''}`}
+                    role="listitem"
+                  >
                     <div className="orders-list-main">
                       <strong>Table {row.tableNumber}</strong>
                       <span className="orders-list-sub">
@@ -608,13 +766,18 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                       <Pencil size={14} />
                       Edit
                     </button>
+                    {rowMenu}
                   </div>
                 );
               }
 
               const order = row.order;
               return (
-                <div key={row.key} className="orders-list-row" role="listitem">
+                <div
+                  key={row.key}
+                  className={`orders-list-row${openRowMenuKey === row.key ? ' has-menu' : ''}`}
+                  role="listitem"
+                >
                   <div className="orders-list-main">
                     <strong>{modeLabel(order.mode, order.tableNumber)}</strong>
                     <span className="orders-list-sub">
@@ -640,6 +803,7 @@ export default function OrdersPanel({ onError, onSettleSession }) {
                     <Pencil size={14} />
                     Edit
                   </button>
+                  {rowMenu}
                 </div>
               );
             })}

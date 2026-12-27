@@ -9,14 +9,16 @@ const menuSelect = {
     id: true,
     name: true,
     price: true,
+    options: true,
     catalogKey: true,
     gstRate: true,
     priceIncludesGst: true,
     available: true,
     stockItemId: true,
     stockPerUnit: true,
+    active: true,
     stockItem: { select: { onHand: true, active: true } },
-    category: { select: { slug: true } },
+    category: { select: { slug: true, active: true } },
 };
 /** Menu rows keyed by id and by catalogKey, for pricing / GST / stock on order lines. */
 async function lookupMenuRows(opts) {

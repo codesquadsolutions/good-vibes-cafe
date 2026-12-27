@@ -84,6 +84,53 @@ export async function reverseStockForOrders(tx: Db, orderIds: string[], createdB
   }
 }
 
+/**
+ * Put back stock for one removed order line. Restores only what this order
+ * still has drawn down, so a later cancel cannot restock the same units twice.
+ */
+export async function restockOrderLine(
+  tx: Db,
+  opts: {
+    orderId: string;
+    catalogKey?: string | null;
+    quantity: number;
+    createdBy?: string | null;
+  },
+) {
+  const key = String(opts.catalogKey || '').trim();
+  if (!key || !(opts.quantity > 0)) return;
+  const menu = await tx.menuItem.findFirst({
+    where: { OR: [{ catalogKey: key }, { id: key }] },
+    select: { stockItemId: true, stockPerUnit: true },
+  });
+  if (!menu?.stockItemId) return;
+  const requested = (menu.stockPerUnit || 0) * opts.quantity;
+  if (!(requested > 0)) return;
+
+  const movements = await tx.stockMovement.findMany({
+    where: { refType: 'food_order', refId: opts.orderId, stockItemId: menu.stockItemId },
+    select: { delta: true },
+  });
+  const net = movements.reduce((sum, m) => sum + m.delta, 0);
+  if (!(net < 0)) return;
+  const amount = Math.min(requested, -net);
+
+  await tx.stockItem.update({
+    where: { id: menu.stockItemId },
+    data: { onHand: { increment: amount } },
+  });
+  await tx.stockMovement.create({
+    data: {
+      stockItemId: menu.stockItemId,
+      delta: amount,
+      reason: 'sale_reversal',
+      refType: 'food_order',
+      refId: opts.orderId,
+      createdBy: opts.createdBy || null,
+    },
+  });
+}
+
 export function serializeStockItem(
   item: StockItem & { menuItems?: Array<{ id: string; name: string; stockPerUnit: number }> },
 ) {

@@ -14,6 +14,7 @@ exports.cafeToday = cafeToday;
 exports.startOfCafeDayUtc = startOfCafeDayUtc;
 const client_1 = require("@prisma/client");
 const prisma_1 = require("./prisma");
+const billing_1 = require("./billing");
 exports.ACTIVE_KITCHEN_STATUSES = [
     client_1.FoodOrderStatus.SENT,
     client_1.FoodOrderStatus.PREPARING,
@@ -70,7 +71,7 @@ function serializeTableSession(session) {
     const activeOrders = session.orders.filter((o) => o.status !== client_1.FoodOrderStatus.CANCELLED);
     const billTotal = session.status === client_1.TableSessionStatus.PAID || session.status === client_1.TableSessionStatus.VOIDED
         ? session.payableTotal || activeOrders.reduce((sum, o) => sum + o.total, 0)
-        : activeOrders.reduce((sum, o) => sum + o.total, 0);
+        : (0, billing_1.grossRupees)((0, billing_1.toLineInputs)(activeOrders.flatMap((o) => o.items)));
     const payment = 'payment' in session ? session.payment : null;
     return {
         id: session.id,

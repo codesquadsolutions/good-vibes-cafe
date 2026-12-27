@@ -503,7 +503,8 @@ button.kpi-chip.active,
 .order-modal,
 .history-drawer,
 .waiter-flash-card,
-.ticket-menu-pop {
+.ticket-menu-pop,
+.order-item-menu-pop {
   background: var(--neu-bg);
   border-color: transparent;
 }

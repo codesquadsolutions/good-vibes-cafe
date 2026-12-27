@@ -1,9 +1,42 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-const express_1 = require("express");
+const express_1 = __importStar(require("express"));
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const client_1 = require("@prisma/client");
 const zod_1 = require("zod");
@@ -16,9 +49,25 @@ const ops_1 = __importDefault(require("./ops"));
 const reports_1 = __importDefault(require("./reports"));
 const events_1 = require("../lib/events");
 const stock_1 = require("../lib/stock");
+const billing_2 = require("../lib/billing");
 const audit_1 = require("../lib/audit");
 const waiterCalls_1 = require("../lib/waiterCalls");
+const menuImages_1 = require("../lib/menuImages");
+const menuCodes_1 = require("../lib/menuCodes");
+const menuOptions_1 = require("../lib/menuOptions");
 const router = (0, express_1.Router)();
+/** Trust the file's magic bytes, not the client-sent Content-Type. */
+function sniffImageType(buf) {
+    if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+        return 'image/jpeg';
+    if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+        return 'image/png';
+    }
+    if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+        return 'image/webp';
+    }
+    return null;
+}
 const loginSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
     password: zod_1.z.string().min(4),
@@ -132,6 +181,13 @@ const offerSchema = zod_1.z.object({
 const createMenuCategorySchema = zod_1.z.object({
     name: zod_1.z.string().trim().min(2).max(120),
     slug: slugSchema.optional(),
+    groupName: zod_1.z
+        .string()
+        .trim()
+        .max(80)
+        .nullable()
+        .optional()
+        .transform((v) => (v === undefined ? undefined : v || null)),
     note: zod_1.z.string().trim().max(300).nullable().optional(),
     sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional().default(0),
     active: zod_1.z.boolean().optional().default(true),
@@ -140,25 +196,33 @@ const updateMenuCategorySchema = createMenuCategorySchema.partial();
 const menuPriceSchema = zod_1.z
     .union([zod_1.z.coerce.number().int().min(0).max(99999), zod_1.z.null()])
     .optional();
+/** null / omitted = pick the next free number in the item's category. */
+const menuCodeSchema = zod_1.z
+    .union([zod_1.z.coerce.number().int().min(1).max(99999), zod_1.z.null()])
+    .optional();
 const createMenuItemSchema = zod_1.z.object({
     categoryId: zod_1.z.string().uuid(),
     name: zod_1.z.string().trim().min(1).max(140),
+    code: menuCodeSchema,
     price: menuPriceSchema,
     note: zod_1.z.string().trim().max(300).nullable().optional(),
+    options: menuOptions_1.menuOptionGroupsSchema.nullable().optional(),
     sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional().default(0),
     active: zod_1.z.boolean().optional().default(true),
     available: zod_1.z.boolean().optional().default(true),
     catalogKey: zod_1.z.string().trim().min(1).max(80).nullable().optional(),
     gstRate: zod_1.z.coerce.number().min(0).max(40).optional().default(5),
-    priceIncludesGst: zod_1.z.boolean().optional().default(true),
+    priceIncludesGst: zod_1.z.boolean().optional().default(false),
     hsn: zod_1.z.string().trim().max(16).nullable().optional(),
     stockItemId: zod_1.z.string().uuid().nullable().optional(),
     stockPerUnit: zod_1.z.coerce.number().min(0).max(10000).optional().default(1),
 });
 const MENU_ITEM_AUDIT_FIELDS = [
     'name',
+    'code',
     'price',
     'note',
+    'options',
     'categoryId',
     'active',
     'available',
@@ -173,8 +237,10 @@ const MENU_ITEM_AUDIT_FIELDS = [
 const updateMenuItemSchema = zod_1.z.object({
     categoryId: zod_1.z.string().uuid().optional(),
     name: zod_1.z.string().trim().min(1).max(140).optional(),
+    code: menuCodeSchema,
     price: menuPriceSchema,
     note: zod_1.z.string().trim().max(300).nullable().optional(),
+    options: menuOptions_1.menuOptionGroupsSchema.nullable().optional(),
     sortOrder: zod_1.z.coerce.number().int().min(0).max(999).optional(),
     active: zod_1.z.boolean().optional(),
     available: zod_1.z.boolean().optional(),
@@ -1182,6 +1248,7 @@ router.post('/menu/categories', async (req, res, next) => {
             data: {
                 name: data.name,
                 slug,
+                groupName: data.groupName ?? null,
                 note: data.note ?? null,
                 sortOrder,
                 active: data.active ?? true,
@@ -1210,6 +1277,7 @@ router.patch('/menu/categories/:id', async (req, res, next) => {
             data: {
                 ...(data.name !== undefined ? { name: data.name } : {}),
                 ...(data.slug !== undefined ? { slug: data.slug } : {}),
+                ...(data.groupName !== undefined ? { groupName: data.groupName } : {}),
                 ...(data.note !== undefined ? { note: data.note } : {}),
                 ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
                 ...(data.active !== undefined ? { active: data.active } : {}),
@@ -1255,23 +1323,32 @@ router.post('/menu/items', async (req, res, next) => {
                 return res.status(409).json({ error: `QR key "${data.catalogKey}" is already used by ${clash.name}` });
             }
         }
+        if (data.code != null) {
+            const clash = await prisma_1.prisma.menuItem.findUnique({ where: { code: data.code } });
+            if (clash) {
+                return res.status(409).json({ error: `Item no. ${data.code} is already used by ${clash.name}` });
+            }
+        }
         const maxSort = await prisma_1.prisma.menuItem.aggregate({
             where: { categoryId: data.categoryId },
             _max: { sortOrder: true },
         });
         const sortOrder = data.sortOrder || (maxSort._max.sortOrder || 0) + 1;
+        const code = data.code ?? (await (0, menuCodes_1.nextMenuCode)(data.categoryId));
         const item = await prisma_1.prisma.menuItem.create({
             data: {
                 categoryId: data.categoryId,
                 name: data.name,
+                code,
                 price: data.price ?? null,
                 note: data.note ?? null,
+                options: data.options?.length ? data.options : client_1.Prisma.DbNull,
                 sortOrder,
                 active: data.active ?? true,
                 available: data.available ?? true,
                 catalogKey: data.catalogKey ?? null,
                 gstRate: data.gstRate ?? 5,
-                priceIncludesGst: data.priceIncludesGst ?? true,
+                priceIncludesGst: data.priceIncludesGst ?? false,
                 hsn: data.hsn ?? null,
                 stockItemId: data.stockItemId ?? null,
                 stockPerUnit: data.stockPerUnit ?? 1,
@@ -1334,13 +1411,28 @@ router.patch('/menu/items/:id', async (req, res, next) => {
                 return res.status(404).json({ error: 'Menu category not found' });
             }
         }
+        if (data.code != null && data.code !== existing.code) {
+            const clash = await prisma_1.prisma.menuItem.findUnique({ where: { code: data.code } });
+            if (clash) {
+                return res.status(409).json({ error: `Item no. ${data.code} is already used by ${clash.name}` });
+            }
+        }
+        const code = data.code != null
+            ? data.code
+            : data.code === null && existing.code == null
+                ? await (0, menuCodes_1.nextMenuCode)(data.categoryId || existing.categoryId)
+                : undefined;
         const item = await prisma_1.prisma.menuItem.update({
             where: { id: req.params.id },
             data: {
                 ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
                 ...(data.name !== undefined ? { name: data.name } : {}),
+                ...(code !== undefined ? { code } : {}),
                 ...(data.price !== undefined ? { price: data.price } : {}),
                 ...(data.note !== undefined ? { note: data.note } : {}),
+                ...(data.options !== undefined
+                    ? { options: data.options?.length ? data.options : client_1.Prisma.DbNull }
+                    : {}),
                 ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
                 ...(data.active !== undefined ? { active: data.active } : {}),
                 ...(data.available !== undefined ? { available: data.available } : {}),
@@ -1364,6 +1456,69 @@ router.patch('/menu/items/:id', async (req, res, next) => {
                 entity: 'menu_item',
                 entityId: item.id,
                 meta: { name: item.name, changes },
+            });
+            (0, events_1.publishCafeEvent)('menu.updated', { itemId: item.id });
+        }
+        res.json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.put('/menu/items/:id/image', (0, auth_1.requireMenuAccess)('menu'), express_1.default.raw({ type: 'image/*', limit: menuImages_1.MENU_IMAGE_MAX_BYTES }), async (req, res, next) => {
+    try {
+        const body = req.body;
+        if (!Buffer.isBuffer(body) || body.length === 0) {
+            return res.status(400).json({ error: 'Send the image file as the request body' });
+        }
+        const mimeType = sniffImageType(body);
+        if (!mimeType || !menuImages_1.MENU_IMAGE_TYPES.has(mimeType)) {
+            return res.status(415).json({ error: 'Use a JPEG, PNG or WebP image' });
+        }
+        const existing = await prisma_1.prisma.menuItem.findUnique({ where: { id: req.params.id } });
+        if (!existing) {
+            return res.status(404).json({ error: 'Menu item not found' });
+        }
+        const data = new Uint8Array(body);
+        const [, item] = await prisma_1.prisma.$transaction([
+            prisma_1.prisma.menuItemImage.upsert({
+                where: { menuItemId: existing.id },
+                create: { menuItemId: existing.id, mimeType, data },
+                update: { mimeType, data },
+            }),
+            prisma_1.prisma.menuItem.update({ where: { id: existing.id }, data: { imageUpdatedAt: new Date() } }),
+        ]);
+        await (0, audit_1.writeAudit)({
+            actor: req.admin,
+            action: 'image_updated',
+            entity: 'menu_item',
+            entityId: item.id,
+            meta: { name: item.name, bytes: body.length },
+        });
+        (0, events_1.publishCafeEvent)('menu.updated', { itemId: item.id });
+        res.json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/menu/items/:id/image', (0, auth_1.requireMenuAccess)('menu'), async (req, res, next) => {
+    try {
+        const existing = await prisma_1.prisma.menuItem.findUnique({ where: { id: req.params.id } });
+        if (!existing) {
+            return res.status(404).json({ error: 'Menu item not found' });
+        }
+        const [, item] = await prisma_1.prisma.$transaction([
+            prisma_1.prisma.menuItemImage.deleteMany({ where: { menuItemId: existing.id } }),
+            prisma_1.prisma.menuItem.update({ where: { id: existing.id }, data: { imageUpdatedAt: null } }),
+        ]);
+        if (existing.imageUpdatedAt) {
+            await (0, audit_1.writeAudit)({
+                actor: req.admin,
+                action: 'image_removed',
+                entity: 'menu_item',
+                entityId: item.id,
+                meta: { name: item.name },
             });
             (0, events_1.publishCafeEvent)('menu.updated', { itemId: item.id });
         }
@@ -1532,6 +1687,85 @@ router.patch('/orders/:id', async (req, res, next) => {
                 await (0, stock_1.reverseStockForOrders)(tx, [existing.id], req.admin?.name);
             }
             return row;
+        });
+        const payload = (0, foodOrders_1.serializeFoodOrder)(updated);
+        (0, events_1.publishCafeEvent)('order.updated', { order: payload, source: 'admin' });
+        if (updated.sessionId)
+            (0, events_1.publishCafeEvent)('session.updated', { sessionId: updated.sessionId });
+        res.json({ order: payload });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/orders/:id/items/:itemId', async (req, res, next) => {
+    try {
+        const existing = await prisma_1.prisma.foodOrder.findUnique({
+            where: { id: req.params.id },
+            include: {
+                ...orderWithSessionInclude,
+                onlinePayment: { select: { status: true } },
+            },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+        const item = existing.items.find((row) => row.id === req.params.itemId);
+        if (!item) {
+            return res.status(404).json({ error: 'Item not found on this order' });
+        }
+        if (existing.status === client_1.FoodOrderStatus.CANCELLED) {
+            return res.status(409).json({ error: 'Cancelled orders cannot be edited' });
+        }
+        if (existing.onlinePayment) {
+            return res.status(409).json({ error: 'Paid online orders cannot be edited' });
+        }
+        if (existing.session &&
+            existing.session.status !== client_1.TableSessionStatus.OPEN &&
+            existing.session.status !== client_1.TableSessionStatus.BILL_REQUESTED) {
+            return res.status(409).json({ error: 'This tab is no longer open' });
+        }
+        const remaining = existing.items.filter((row) => row.id !== item.id);
+        const nextTotal = remaining.length ? (0, billing_2.grossRupees)((0, billing_2.toLineInputs)(remaining)) : 0;
+        const cancelTicket = remaining.length === 0;
+        const updated = await prisma_1.prisma.$transaction(async (tx) => {
+            await tx.foodOrderItem.delete({ where: { id: item.id } });
+            if (cancelTicket) {
+                const row = await tx.foodOrder.update({
+                    where: { id: existing.id },
+                    data: {
+                        total: 0,
+                        status: client_1.FoodOrderStatus.CANCELLED,
+                        ...(0, foodOrders_1.statusTimestamps)(client_1.FoodOrderStatus.CANCELLED),
+                    },
+                    include: orderWithSessionInclude,
+                });
+                await (0, stock_1.reverseStockForOrders)(tx, [existing.id], req.admin?.name);
+                return row;
+            }
+            await (0, stock_1.restockOrderLine)(tx, {
+                orderId: existing.id,
+                catalogKey: item.catalogKey,
+                quantity: item.quantity,
+                createdBy: req.admin?.name,
+            });
+            return tx.foodOrder.update({
+                where: { id: existing.id },
+                data: { total: nextTotal },
+                include: orderWithSessionInclude,
+            });
+        });
+        await (0, audit_1.writeAudit)({
+            actor: req.admin,
+            action: 'order.item_delete',
+            entity: 'food_order',
+            entityId: existing.id,
+            meta: {
+                itemId: item.id,
+                name: item.name,
+                quantity: item.quantity,
+                cancelledTicket: cancelTicket,
+            },
         });
         const payload = (0, foodOrders_1.serializeFoodOrder)(updated);
         (0, events_1.publishCafeEvent)('order.updated', { order: payload, source: 'admin' });

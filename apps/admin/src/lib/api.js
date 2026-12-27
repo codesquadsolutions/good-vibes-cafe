@@ -159,6 +159,8 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
+  deleteFoodOrderItem: (orderId, itemId) =>
+    request(`/api/admin/orders/${orderId}/items/${itemId}`, { method: 'DELETE' }),
   catalogHolds: () => request('/api/admin/catalog-holds'),
   setCatalogHold: (key, data) =>
     request(`/api/admin/catalog-holds/${encodeURIComponent(key)}`, {

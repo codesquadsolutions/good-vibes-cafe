@@ -3,12 +3,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_TABLES_BY_SPACE = exports.RETIRED_MENU_CATEGORY_SLUGS = exports.DEFAULT_MENU = exports.TIME_SLOTS = exports.DEFAULT_SPACES = void 0;
+exports.DEFAULT_TABLE_SEATS = exports.DEFAULT_TABLE_COUNT = exports.RETIRED_MENU_CATEGORY_SLUGS = exports.DEFAULT_MENU = exports.TIME_SLOTS = exports.DEFAULT_SPACES = void 0;
 exports.menuItemKey = menuItemKey;
 exports.ensureDefaultData = ensureDefaultData;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const client_1 = require("@prisma/client");
 const prisma_1 = require("./prisma");
 const audit_1 = require("./audit");
+const menuCodes_1 = require("./menuCodes");
 /** Legacy slugs → current brand spaces (COMET / COSMO / MARS / ORBIT). */
 const SPACE_SLUG_ALIASES = {
     'yellow-hall': 'comet',
@@ -66,6 +68,17 @@ exports.TIME_SLOTS = [
     '20:00',
     '21:00',
 ];
+const MOMO_STYLE = [
+    {
+        name: 'Style',
+        required: true,
+        multi: false,
+        choices: [
+            { name: 'Steamed', price: 0 },
+            { name: 'Fried', price: 0 },
+        ],
+    },
+];
 /** catalogKey the QR order app uses for sold-out, stock and happy-hour lookups. */
 function menuItemKey(name) {
     return name
@@ -81,9 +94,10 @@ exports.DEFAULT_MENU = [
         name: 'Burgers',
         sortOrder: 1,
         items: [
-            { name: 'Aloo Tikki Burger', price: 99 },
-            { name: 'Veg Fusion Burger', price: 139 },
+            { name: 'Aloo Tikki Burger', price: 89, aliases: ['Aloo Tikkie Burger'] },
+            { name: 'Veg Fusion Burger', price: 109 },
             { name: 'Paneer Burger', price: 159 },
+            { name: 'Tandoori Burger', price: 159 },
             {
                 name: 'Cheese Loaded Burger with Fries',
                 price: 199,
@@ -97,10 +111,16 @@ exports.DEFAULT_MENU = [
         name: 'Sandwich',
         sortOrder: 2,
         items: [
-            { name: 'TOC (Tomato, Onion, Cucumber)', price: 119 },
-            { name: 'Aloo Tikki Sandwich', price: 129 },
-            { name: 'Garlic and Mushroom', price: 149 },
+            {
+                name: 'TOC (Tomato, Onion, Cucumber)',
+                price: 109,
+                aliases: ['TOC (Tomato Onion Cucumber)'],
+            },
+            { name: 'Aloo Tikki Sandwich', price: 139 },
+            { name: 'Garlic and Mushroom', price: 159 },
             { name: 'Mix Veg Sandwich', price: 149 },
+            { name: 'Peri Peri Veg Sandwich', price: 149 },
+            { name: 'Chilli Cheese Sandwich', price: 149 },
             { name: 'Cheesy Corn Mayo', price: 169 },
             { name: 'Spicy Paneer Sandwich', price: 169 },
             { name: 'Grilled Veg and Cheese', price: 169, aliases: ['Grilled Veg'] },
@@ -112,9 +132,9 @@ exports.DEFAULT_MENU = [
         name: 'Momos (Fried / Steamed)',
         sortOrder: 3,
         items: [
-            { name: 'Mix Veg', price: 119 },
-            { name: 'Cheese & Corn', price: 129 },
-            { name: 'Paneer', price: 129 },
+            { name: 'Mix Veg', price: 119, options: MOMO_STYLE },
+            { name: 'Cheese & Corn', price: 129, options: MOMO_STYLE },
+            { name: 'Paneer', price: 129, options: MOMO_STYLE },
         ],
     },
     {
@@ -124,15 +144,18 @@ exports.DEFAULT_MENU = [
         items: [
             { name: 'Smileys', price: 99 },
             { name: 'French Fries', price: 129 },
-            { name: 'Masala Fries', price: 129 },
+            { name: 'Peri Peri Fries', price: 139 },
+            { name: 'Cheese Fries', price: 149 },
+            { name: 'Masala Fries', price: 139 },
             { name: 'Crispy Bites', price: 129 },
             { name: 'Garlic Bread', price: 129 },
             { name: 'Potato Wedges', price: 139 },
-            { name: 'Cheesy Shotz', price: 149 },
+            { name: 'Cheesy Balls (10 Nos)', price: 149, aliases: ['Cheesy Shotz'] },
             { name: 'Tomato Bruschetta', price: 149 },
             { name: 'Mushroom Bruschetta', price: 149 },
             { name: 'Cheese Garlic Bread', price: 179 },
             { name: 'Chilli Garlic Cheese Toast', price: 179 },
+            { name: 'Veg Cheese Toast', price: 179 },
             { name: 'Cheese Nachos', price: 189 },
             { name: 'Double Decker Cheese Nachos', price: 229, aliases: ['Double Decker Nachos'] },
         ],
@@ -153,10 +176,10 @@ exports.DEFAULT_MENU = [
             { name: 'Hawaiian Pizza', price: 229, note: 'Cheese, pineapple, bell pepper, paneer, corn' },
             { name: 'Cottage House Pizza', price: 229, note: 'Cheese, bell pepper, jalapeño, paneer, corn' },
             {
-                name: 'Good Vibes House Special 12 Inch (6 Slices)',
+                name: 'Good Vibes House Special 10 Inch (6 Slices)',
                 price: 259,
                 note: 'Cheese, onion, bell pepper, garlic, mushroom, jalapeño, corn',
-                aliases: ['Good Vibes House Special 12 Inch'],
+                aliases: ['Good Vibes House Special 12 Inch (6 Slices)', 'Good Vibes House Special 12 Inch'],
             },
         ],
     },
@@ -167,44 +190,44 @@ exports.DEFAULT_MENU = [
         sortOrder: 6,
         items: [
             {
-                name: 'Aglio e Olio',
+                name: 'Aglio Olio (Spaghetti)',
                 price: 199,
-                note: 'Garlic, olive oil, red pepper flakes and parsley — a simple Italian classic, traditionally with spaghetti',
-                aliases: ['Aglio Olio (Spaghetti)'],
+                note: 'A simple yet flavourful Italian classic made with garlic',
+                aliases: ['Aglio e Olio'],
             },
             {
-                name: 'Mamarose (Pink Sauce)',
+                name: 'Mamarose Sauce (Pink Sauce)',
                 price: 229,
-                note: 'Creamy and tangy tomato sauce — rich and comforting',
-                aliases: ['Pasta Pink Sauce'],
+                note: 'A delicious blend of creamy and tangy tomato flavours, also known as Pink Sauce, perfect for a rich and comforting pasta.',
+                aliases: ['Mamarose (Pink Sauce)', 'Pasta Pink Sauce'],
             },
             {
-                name: 'Arrabbiata',
+                name: 'Arrabbiata (Red Sauce)',
                 price: 229,
-                note: 'Bold, spicy tomato sauce with garlic and red chillies — "arrabbiata" means angry',
-                aliases: ['Pasta Arabiatta'],
+                note: 'A bold and spicy Italian tomato sauce made with tomatoes, garlic, and red chillies. The name means "angry," referring to its fiery heat.',
+                aliases: ['Arrabbiata', 'Pasta Arabiatta'],
             },
             {
-                name: 'Alfredo',
+                name: 'Al Fredo Sauce (White Sauce)',
                 price: 239,
-                note: 'Rich, creamy sauce of butter, cream and cheese',
-                aliases: ['Pasta Alferdo'],
+                note: 'Rich and creamy Italian sauce made with butter, cream, and cheese, creating a smooth and indulgent flavour',
+                aliases: ['Alfredo', 'Pasta Alferdo'],
             },
             {
                 name: 'Pasta Lasagne',
                 price: 249,
-                note: 'Layers of pasta, rich tomato sauce, creamy cheese and seasoned vegetables, baked golden',
+                note: 'Layers of perfectly cooked pasta, rich tomato sauce, creamy cheese & seasoned vegetables, baked to golden perfection',
             },
             {
                 name: 'Creamy Pesto',
                 price: 249,
-                note: 'Fresh basil, garlic, pine nuts, parmesan and olive oil, blended creamy',
+                note: 'A rich and flavourful sauce made with fresh basil, garlic, pine nuts, cheese, and olive oil, blended into a creamy Italian favourite.',
                 aliases: ['Pasta Pesto'],
             },
             {
                 name: 'Good Vibes Mafia Pasta',
                 price: 249,
-                note: 'Our signature Indian-fusion pasta — spicy, sweet and tangy tomato sauce',
+                note: 'Our signature Indian-fusion pasta with a spicy, sweet & tangy tomato sauce - bold, vibrant & seriously addictive.',
                 aliases: ['Pasta Good Vibes Mafia'],
             },
         ],
@@ -212,6 +235,7 @@ exports.DEFAULT_MENU = [
     {
         slug: 'coffee',
         name: 'Hot Coffee',
+        groupName: 'Beverages',
         sortOrder: 7,
         items: [
             { name: 'Espresso', price: 59 },
@@ -225,63 +249,72 @@ exports.DEFAULT_MENU = [
     {
         slug: 'tea',
         name: 'Hot Tea',
+        groupName: 'Beverages',
         sortOrder: 8,
         items: [
             { name: 'Masala Chai', price: 59 },
-            { name: 'Green Tea Pot', price: 89, aliases: ['Hot Green Tea Pot'] },
-            { name: 'Black Tea Pot', price: 89, aliases: ['Darjeeling Black Tea'] },
+            { name: 'Green Tea Pot', price: 99, aliases: ['Hot Green Tea Pot'] },
             { name: 'Hot Ginger & Lemon Tea', price: 119, aliases: ['Hot Ginger Honey Lemon Tea'] },
-        ],
-    },
-    {
-        slug: 'ice-cream-shakes',
-        name: 'Ice Cream Shakes',
-        sortOrder: 9,
-        items: [
-            { name: 'Vanilla Shake', price: 89 },
-            { name: 'Chocolate Shake', price: 99 },
-            { name: 'Strawberry Shake', price: 99 },
-            { name: 'Blackcurrant Shake', price: 109 },
-            { name: 'Butterscotch Shake', price: 109 },
         ],
     },
     {
         slug: 'iced-tea-coffee',
         name: 'Iced Tea / Coffee',
-        sortOrder: 10,
+        groupName: 'Beverages',
+        sortOrder: 9,
         items: [
-            { name: 'Iced Lime Tea', price: 89 },
-            { name: 'Iced Mint Tea', price: 89 },
+            { name: 'Ice Lime Tea', price: 89, aliases: ['Iced Lime Tea'] },
+            { name: 'Ice Mint Tea', price: 89, aliases: ['Iced Mint Tea'] },
             { name: 'Iced Americano', price: 89 },
-            { name: 'Iced Mocha', price: 129 },
+            { name: 'Ice Mocha', price: 129, aliases: ['Iced Mocha'] },
             { name: 'Iced Spanish Latte', price: 129 },
-            { name: 'Cold Coffee', price: 139 },
-        ],
-    },
-    {
-        slug: 'thick-shakes-smoothies',
-        name: 'Thick Milkshakes & Smoothies',
-        sortOrder: 11,
-        items: [
-            { name: 'Oreo Thick Shake', price: 129, aliases: ['Oreo Shake'] },
-            { name: 'KitKat Thick Shake', price: 139, aliases: ['KitKat Shake'] },
-            { name: 'Nutella Thick Shake', price: 139, aliases: ['Nutella Shake'] },
-            { name: 'Brownie Thick Shake', price: 149, aliases: ['Brownie Shake'] },
-            { name: 'Peanut Butter Smoothie', price: 149 },
-            { name: 'Date & Nut Smoothie', price: 149, aliases: ['Date and Nuts Smoothie'] },
+            { name: 'Cold Coffee (Freshly Brewed Coffee)', price: 139, aliases: ['Cold Coffee'] },
+            { name: 'Classic Cold Coffee with Vanilla Icecream', price: 139 },
+            { name: 'Caramel Cold Coffee', price: 139 },
+            { name: 'Nutella Cold Coffee', price: null },
+            { name: 'Hazel Nut Cold Coffee', price: null },
         ],
     },
     {
         slug: 'lemonades',
         name: 'Lemonades',
-        sortOrder: 12,
+        groupName: 'Beverages',
+        sortOrder: 10,
         items: [
-            { name: 'Lime Cooler', price: 69 },
+            { name: 'Lime Cooler', price: 79 },
             { name: 'Fresh Lime Soda', price: 99 },
             { name: 'Mint Lime Soda', price: 99 },
             { name: 'Ginger Lime Soda', price: 99 },
+            { name: 'Pineapple Mojito', price: 129, aliases: ['Pinapple Mojito'] },
+            { name: 'Watermelon Mojito', price: 149 },
             { name: 'Mint Mojito Mocktail', price: 149, aliases: ['Mint Mojito Moctail'] },
-            { name: 'Blue Ocean Mocktail', price: 149, aliases: ['Blue Pearl Moctail'] },
+        ],
+    },
+    {
+        slug: 'thick-shakes-smoothies',
+        name: 'Thick Milkshakes & Smoothies',
+        groupName: 'Beverages',
+        sortOrder: 11,
+        items: [
+            { name: 'Oreo', price: 129, aliases: ['Oreo Thick Shake', 'Oreo Shake'] },
+            { name: 'KitKat', price: 139, aliases: ['KitKat Thick Shake', 'KitKat Shake'] },
+            { name: 'Nutella', price: 139, aliases: ['Nutella Thick Shake', 'Nutella Shake'] },
+            { name: 'Chocolate Brownie', price: 149, aliases: ['Brownie Thick Shake', 'Brownie Shake'] },
+            { name: 'Peanut Butter Smoothie', price: 149 },
+            { name: 'Date & Nut Smoothie', price: 149, aliases: ['Date and Nuts Smoothie'] },
+        ],
+    },
+    {
+        slug: 'ice-cream-shakes',
+        name: 'Ice Cream Shakes',
+        groupName: 'Beverages',
+        sortOrder: 12,
+        items: [
+            { name: 'Vanilla', price: 89, aliases: ['Vanilla Shake'] },
+            { name: 'Chocolate', price: 89, aliases: ['Chocolate Shake'] },
+            { name: 'Strawberry', price: 89, aliases: ['Strawberry Shake'] },
+            { name: 'Blackcurrant', price: 99, aliases: ['Blackcurrant Shake'] },
+            { name: 'Butterscotch', price: 99, aliases: ['Butterscotch Shake'] },
         ],
     },
     {
@@ -307,37 +340,9 @@ const ADDED_MENU_ITEMS = [
 ];
 /** Category slugs from the earlier flyer menu that the deck no longer uses. */
 exports.RETIRED_MENU_CATEGORY_SLUGS = ['thirst-quenchers'];
-/** Default dining tables per space slug (only seeded when that space has zero tables). */
-exports.DEFAULT_TABLES_BY_SPACE = {
-    comet: [
-        { label: 'T1', seats: 2 },
-        { label: 'T2', seats: 4 },
-        { label: 'T3', seats: 4 },
-        { label: 'T4', seats: 4 },
-        { label: 'T5', seats: 6 },
-    ],
-    cosmo: [
-        { label: 'T1', seats: 4 },
-        { label: 'T2', seats: 4 },
-        { label: 'T3', seats: 4 },
-        { label: 'T4', seats: 4 },
-        { label: 'T5', seats: 6 },
-        { label: 'T6', seats: 6 },
-        { label: 'T7', seats: 8 },
-        { label: 'T8', seats: 8 },
-    ],
-    mars: [
-        { label: 'T1', seats: 2 },
-        { label: 'T2', seats: 4 },
-        { label: 'T3', seats: 4 },
-        { label: 'T4', seats: 6 },
-    ],
-    orbit: [
-        { label: 'Long Table A', seats: 12 },
-        { label: 'Long Table B', seats: 12 },
-        { label: 'Kids Corner', seats: 6 },
-    ],
-};
+/** Default floor: T1–T15 (QR #1–15, no space). Only seeded when the cafe has no tables at all. */
+exports.DEFAULT_TABLE_COUNT = 15;
+exports.DEFAULT_TABLE_SEATS = 4;
 async function ensureDefaultData() {
     // Rename legacy space slugs → COMET / COSMO / MARS / ORBIT (idempotent).
     for (const [fromSlug, toSlug] of Object.entries(SPACE_SLUG_ALIASES)) {
@@ -373,26 +378,23 @@ async function ensureDefaultData() {
             create: space,
         });
     }
-    // Seed default tables once per space (skip spaces that already have any tables).
-    const spaces = await prisma_1.prisma.space.findMany({
-        select: { id: true, slug: true, _count: { select: { tables: true } } },
-    });
-    for (const space of spaces) {
-        const defaults = exports.DEFAULT_TABLES_BY_SPACE[space.slug];
-        if (!defaults || space._count.tables > 0)
-            continue;
+    if ((await prisma_1.prisma.cafeTable.count()) === 0) {
         await prisma_1.prisma.cafeTable.createMany({
-            data: defaults.map((table, index) => ({
-                spaceId: space.id,
-                label: table.label,
-                seats: table.seats,
+            data: Array.from({ length: exports.DEFAULT_TABLE_COUNT }, (_, index) => ({
+                spaceId: null,
+                label: `T${index + 1}`,
+                orderNumber: index + 1,
+                seats: exports.DEFAULT_TABLE_SEATS,
                 sortOrder: index + 1,
                 active: true,
             })),
         });
     }
     const adminCount = await prisma_1.prisma.adminUser.count();
-    if (adminCount === 0) {
+    if (adminCount === 0 && process.env.NODE_ENV !== 'development' && !process.env.ADMIN_PASSWORD) {
+        console.warn('No admin users and ADMIN_PASSWORD is not set: skipped creating the first admin.');
+    }
+    else if (adminCount === 0) {
         const email = (process.env.ADMIN_EMAIL || 'admin@goodvibescafe.in').toLowerCase().trim();
         const password = process.env.ADMIN_PASSWORD || 'ChangeMe@2026';
         const name = process.env.ADMIN_NAME || 'Good Vibes Manager';
@@ -429,6 +431,7 @@ async function ensureDefaultData() {
                 data: {
                     slug: category.slug,
                     name: category.name,
+                    groupName: category.groupName || null,
                     note: category.note || null,
                     sortOrder: category.sortOrder,
                     active: true,
@@ -438,10 +441,11 @@ async function ensureDefaultData() {
                             catalogKey: menuItemKey(item.name),
                             price: item.price ?? null,
                             note: item.note || null,
+                            options: item.options ?? client_1.Prisma.DbNull,
                             sortOrder: index + 1,
                             active: true,
                             gstRate: 5,
-                            priceIncludesGst: true,
+                            priceIncludesGst: false,
                         })),
                     },
                 },
@@ -474,11 +478,73 @@ async function ensureDefaultData() {
                     sortOrder: added.sortOrder,
                     active: true,
                     gstRate: 5,
-                    priceIncludesGst: true,
+                    priceIncludesGst: false,
                 },
             });
             console.log(`Added ${added.name} to the menu`);
         }
         await (0, audit_1.writeAudit)({ action: 'menu.seed_add', entity: 'menu_item', entityId: catalogKey });
     }
+    // Menu prices are pre-GST; 5% is added on the bill. Runs once so admins can still mark items inclusive.
+    const gstOnTopDone = await prisma_1.prisma.auditLog.findFirst({
+        where: { action: 'menu.gst_on_top', entity: 'menu_item' },
+        select: { id: true },
+    });
+    if (!gstOnTopDone) {
+        const { count } = await prisma_1.prisma.menuItem.updateMany({
+            where: { priceIncludesGst: true },
+            data: { priceIncludesGst: false },
+        });
+        await (0, audit_1.writeAudit)({ action: 'menu.gst_on_top', entity: 'menu_item', entityId: 'all', meta: { count } });
+        console.log(`Switched ${count} menu items to GST added on top`);
+    }
+    // Runs once so an admin can later move a category out of its group.
+    const groupsDone = await prisma_1.prisma.auditLog.findFirst({
+        where: { action: 'menu.seed_groups', entity: 'menu_category' },
+        select: { id: true },
+    });
+    if (!groupsDone) {
+        let count = 0;
+        for (const category of exports.DEFAULT_MENU) {
+            if (!category.groupName)
+                continue;
+            const res = await prisma_1.prisma.menuCategory.updateMany({
+                where: { slug: category.slug, groupName: null },
+                data: { groupName: category.groupName },
+            });
+            count += res.count;
+        }
+        await (0, audit_1.writeAudit)({ action: 'menu.seed_groups', entity: 'menu_category', entityId: 'all', meta: { count } });
+        if (count)
+            console.log(`Grouped ${count} menu categories`);
+    }
+    // Runs once so an admin can later remove or change an item's options.
+    const optionsDone = await prisma_1.prisma.auditLog.findFirst({
+        where: { action: 'menu.seed_options', entity: 'menu_item' },
+        select: { id: true },
+    });
+    if (!optionsDone) {
+        let count = 0;
+        for (const category of exports.DEFAULT_MENU) {
+            for (const item of category.items) {
+                if (!item.options?.length)
+                    continue;
+                const res = await prisma_1.prisma.menuItem.updateMany({
+                    where: {
+                        category: { slug: category.slug },
+                        name: { in: [item.name, ...(item.aliases || [])], mode: 'insensitive' },
+                        options: { equals: client_1.Prisma.DbNull },
+                    },
+                    data: { options: item.options },
+                });
+                count += res.count;
+            }
+        }
+        await (0, audit_1.writeAudit)({ action: 'menu.seed_options', entity: 'menu_item', entityId: 'all', meta: { count } });
+        if (count)
+            console.log(`Added options to ${count} menu items`);
+    }
+    const numbered = await (0, menuCodes_1.assignMissingMenuCodes)();
+    if (numbered)
+        console.log(`Numbered ${numbered} menu items`);
 }

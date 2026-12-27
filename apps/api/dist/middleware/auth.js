@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.jwtSecretProblem = jwtSecretProblem;
 exports.signAdminToken = signAdminToken;
 exports.adminAuthMiddleware = adminAuthMiddleware;
 exports.requireMenuAccess = requireMenuAccess;
@@ -10,7 +11,20 @@ exports.requireUserManager = requireUserManager;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const adminAccess_1 = require("../lib/adminAccess");
 const prisma_1 = require("../lib/prisma");
-const getSecret = () => process.env.JWT_SECRET || 'good-vibes-dev-secret-change-me';
+const DEV_SECRET = 'good-vibes-dev-secret-change-me';
+const KNOWN_WEAK_SECRETS = new Set([DEV_SECRET, 'change-this-to-a-long-random-secret-in-production']);
+const getSecret = () => process.env.JWT_SECRET || DEV_SECRET;
+/** Anyone who knows the signing secret can forge an owner login, so production refuses weak ones. */
+function jwtSecretProblem() {
+    const secret = process.env.JWT_SECRET || '';
+    if (!secret)
+        return 'JWT_SECRET is not set';
+    if (KNOWN_WEAK_SECRETS.has(secret))
+        return 'JWT_SECRET is still the example value';
+    if (secret.length < 32)
+        return 'JWT_SECRET must be at least 32 characters';
+    return null;
+}
 function signAdminToken(payload) {
     return jsonwebtoken_1.default.sign(payload, getSecret(), { expiresIn: '7d' });
 }

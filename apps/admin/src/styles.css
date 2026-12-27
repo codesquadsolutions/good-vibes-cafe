@@ -4563,7 +4563,7 @@ button.kpi-chip:active {
 
 .orders-list-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
   align-items: center;
   gap: 0.65rem 0.85rem;
   padding: 0.75rem 0.9rem;
@@ -4571,6 +4571,11 @@ button.kpi-chip:active {
   border: 1px solid rgba(60, 45, 30, 0.1);
   border-radius: 14px;
   box-shadow: 0 4px 12px rgba(40, 16, 10, 0.04);
+  position: relative;
+}
+
+.orders-list-row.has-menu {
+  z-index: 5;
 }
 
 .orders-list-main {
@@ -4708,13 +4713,49 @@ button.kpi-chip:active {
 
 .order-detail-items li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 0.55rem;
   align-items: start;
   padding: 0.55rem 0.65rem;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.65);
   border: 1px solid rgba(92, 31, 40, 0.08);
+  position: relative;
+}
+
+.order-detail-items li.has-menu {
+  z-index: 4;
+}
+
+.order-item-menu {
+  position: relative;
+  justify-self: end;
+}
+
+.order-item-menu-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  color: var(--wine-deep, #3b1518);
+}
+
+.order-item-menu-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  stroke-width: 2.4;
+}
+
+.order-item-menu-pop {
+  top: auto;
+  bottom: calc(100% + 4px);
+  z-index: 20;
+}
+
+.order-item-menu.drop-down .order-item-menu-pop {
+  top: calc(100% + 4px);
+  bottom: auto;
 }
 
 .order-detail-rounds li {
@@ -5408,10 +5449,10 @@ button.kpi-chip:active {
   }
 
   .orders-list-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     grid-template-areas:
-      'main main status'
-      'amount print edit';
+      'main main main status'
+      'amount print edit menu';
   }
 
   .orders-list-main { grid-area: main; }
@@ -5419,6 +5460,7 @@ button.kpi-chip:active {
   .orders-list-amount { grid-area: amount; }
   .orders-print-btn { grid-area: print; justify-self: end; }
   .orders-edit-btn { grid-area: edit; justify-self: end; }
+  .orders-list-row .order-item-menu { grid-area: menu; justify-self: end; }
 
   .order-detail-summary {
     grid-template-columns: 1fr 1fr;

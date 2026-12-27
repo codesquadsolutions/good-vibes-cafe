@@ -8,6 +8,7 @@ exports.calcOrderTotals = calcOrderTotals;
 exports.discountAmountFromPercent = discountAmountFromPercent;
 exports.calcOrderTotalsWithPercent = calcOrderTotalsWithPercent;
 exports.toLineInputs = toLineInputs;
+exports.grossRupees = grossRupees;
 exports.toRupeeTotals = toRupeeTotals;
 exports.shopConfig = shopConfig;
 exports.nextBillNo = nextBillNo;
@@ -89,6 +90,10 @@ function toLineInputs(lines) {
         priceIncludesGst: line.priceIncludesGst !== false,
     }));
 }
+/** Whole-rupee amount the guest pays for these lines, GST included. */
+function grossRupees(lines) {
+    return roundRupee(lines.reduce((sum, line) => sum + calcLine(line).lineTotal, 0));
+}
 /** Whole-rupee snapshot for DB storage. Tip is added after discount. */
 function toRupeeTotals(totals, tipAmount = 0) {
     const tip = roundRupee(Math.max(0, tipAmount || 0));
@@ -104,9 +109,11 @@ function toRupeeTotals(totals, tipAmount = 0) {
 }
 function shopConfig() {
     return {
-        name: process.env.SHOP_NAME?.trim() || 'Good Vibes Cafe',
+        name: process.env.SHOP_NAME?.trim() || 'The Cafe Good Vibes',
         address: process.env.SHOP_ADDRESS?.trim() || 'Bogadi · Mysuru',
         gstin: process.env.SHOP_GSTIN?.trim() || '',
+        phone: process.env.SHOP_PHONE?.trim() || '',
+        fssai: process.env.SHOP_FSSAI?.trim() || '',
         billPrefix: process.env.BILL_PREFIX?.trim() || 'GVC',
         upiId: process.env.SHOP_UPI_ID?.trim() || '9916087397-3@ybl',
         upiQrUrl: process.env.SHOP_UPI_QR_URL?.trim() || '/upi-qr.jpeg',

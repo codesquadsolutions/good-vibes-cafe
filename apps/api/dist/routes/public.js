@@ -9,9 +9,13 @@ const foodOrders_1 = require("../lib/foodOrders");
 const events_1 = require("../lib/events");
 const pricing_1 = require("../lib/pricing");
 const stock_1 = require("../lib/stock");
-const orderLines_1 = require("../lib/orderLines");
 const time_1 = require("../lib/time");
+const phoneAuth_1 = require("../lib/phoneAuth");
+const qrOrders_1 = require("../lib/qrOrders");
 const waiterCalls_1 = require("../lib/waiterCalls");
+const menuImages_1 = require("../lib/menuImages");
+const menuOptions_1 = require("../lib/menuOptions");
+const settings_1 = require("../lib/settings");
 const router = (0, express_1.Router)();
 const createBookingSchema = zod_1.z.object({
     type: zod_1.z.nativeEnum(client_1.BookingType).default(client_1.BookingType.TABLE),
@@ -66,6 +70,7 @@ router.get('/menu', async (_req, res, next) => {
                 id: true,
                 slug: true,
                 name: true,
+                groupName: true,
                 note: true,
                 sortOrder: true,
                 items: {
@@ -74,16 +79,45 @@ router.get('/menu', async (_req, res, next) => {
                     select: {
                         id: true,
                         name: true,
+                        code: true,
                         price: true,
                         note: true,
+                        options: true,
                         sortOrder: true,
                         available: true,
                         catalogKey: true,
+                        gstRate: true,
+                        priceIncludesGst: true,
+                        imageUpdatedAt: true,
                     },
                 },
             },
         });
-        res.json({ categories });
+        res.json({
+            categories: categories.map((cat) => ({
+                ...cat,
+                items: cat.items.map(({ imageUpdatedAt, ...item }) => ({
+                    ...item,
+                    options: (0, menuOptions_1.parseMenuOptions)(item.options),
+                    imageUrl: (0, menuImages_1.menuItemImagePath)({ id: item.id, imageUpdatedAt }),
+                })),
+            })),
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/menu/items/:id/image', async (req, res, next) => {
+    try {
+        const image = await prisma_1.prisma.menuItemImage.findUnique({ where: { menuItemId: req.params.id } });
+        if (!image) {
+            return res.status(404).json({ error: 'No image for this menu item' });
+        }
+        res.set('Content-Type', image.mimeType);
+        res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
+        res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.send(Buffer.from(image.data));
     }
     catch (err) {
         next(err);
@@ -214,34 +248,23 @@ router.post('/waiter-calls/:id/cancel', async (req, res, next) => {
         next(err);
     }
 });
-const createFoodOrderItemSchema = zod_1.z.object({
-    name: zod_1.z.string().trim().min(1).max(140),
-    description: zod_1.z.string().trim().max(400).optional().nullable(),
-    quantity: zod_1.z.coerce.number().int().min(1).max(50),
-    unitPrice: zod_1.z.coerce.number().int().min(0).max(99999),
-    kind: zod_1.z.enum(['item', 'pizza']).optional().default('item'),
-    catalogKey: zod_1.z.string().trim().max(80).optional().nullable(),
-    /** Menu category slug from the QR app, used for happy-hour matching when the item isn't linked by catalogKey. */
-    category: zod_1.z.string().trim().max(80).optional().nullable(),
-    meta: zod_1.z.record(zod_1.z.any()).optional().nullable(),
-});
-const createFoodOrderSchema = zod_1.z.object({
-    mode: zod_1.z.enum(['dine', 'pickup', 'delivery', 'DINE', 'PICKUP', 'DELIVERY']),
-    customerName: zod_1.z.string().trim().min(2).max(80),
-    customerPhone: zod_1.z
-        .string()
-        .trim()
-        .transform((v) => v.replace(/\D/g, ''))
-        .transform((v) => (v.length === 12 && v.startsWith('91') ? v.slice(2) : v))
-        .refine((v) => v.length === 10, 'Enter a valid 10-digit phone number'),
-    tableNumber: zod_1.z.coerce.number().int().min(1).max(99).optional().nullable(),
-    address: zod_1.z.string().trim().max(300).optional().nullable(),
-    customerNote: zod_1.z.string().trim().max(400).optional().nullable(),
-    items: zod_1.z.array(createFoodOrderItemSchema).min(1).max(40),
+/** Whether the QR order app is taking orders (staff toggle on the Billing page). */
+router.get('/ordering', async (_req, res, next) => {
+    try {
+        const state = await (0, settings_1.qrOrderingState)();
+        res.json({ enabled: state.open, message: state.message });
+    }
+    catch (err) {
+        next(err);
+    }
 });
 router.post('/orders', async (req, res, next) => {
     try {
-        const data = createFoodOrderSchema.parse(req.body);
+        const ordering = await (0, settings_1.qrOrderingState)();
+        if (!ordering.open) {
+            return res.status(503).json({ error: ordering.message, orderingPaused: true });
+        }
+        const data = qrOrders_1.createFoodOrderSchema.parse(req.body);
         const mode = (0, foodOrders_1.parseFoodOrderMode)(data.mode);
         if (!mode) {
             return res.status(400).json({ error: 'Invalid order mode' });
@@ -249,117 +272,20 @@ router.post('/orders', async (req, res, next) => {
         if (mode === 'DELIVERY' && !String(data.address || '').trim()) {
             return res.status(400).json({ error: 'Address is required for delivery' });
         }
-        const catalogKeys = data.items
-            .map((item) => item.catalogKey)
-            .filter((key) => Boolean(key));
-        const [{ byKey: menuByKey }, holds, liveRules] = await Promise.all([
-            (0, orderLines_1.lookupMenuRows)({ catalogKeys }),
-            catalogKeys.length
-                ? prisma_1.prisma.catalogHold.findMany({
-                    where: { key: { in: catalogKeys }, held: true },
-                    select: { key: true, name: true },
-                })
-                : Promise.resolve([]),
-            (0, pricing_1.loadLiveHappyHours)(),
-        ]);
-        const matched = catalogKeys.map((key) => menuByKey.get(key));
-        const blocked = [
-            ...holds,
-            ...matched
-                .filter((row) => row && !row.available)
-                .map((row) => ({ key: row.catalogKey, name: row.name })),
-            ...(0, orderLines_1.outOfStockRows)(matched).map((row) => ({ key: row.catalogKey, name: row.name })),
-        ];
-        if (blocked.length) {
-            const keys = [...new Set(blocked.map((b) => b.key))];
-            const names = [...new Set(blocked.map((b) => b.name))];
-            return res.status(409).json({
-                error: `Sold out: ${names.join(', ')}`,
-                soldOut: keys,
-            });
+        if ((0, qrOrders_1.isPrepayOrder)(mode, data.tableNumber)) {
+            return res.status(402).json({ error: 'Pay online to place this order', paymentRequired: true });
         }
-        const lines = data.items.map((item) => {
-            const menu = item.catalogKey ? menuByKey.get(item.catalogKey) : undefined;
-            const priced = (0, pricing_1.priceLineForHappyHour)({
-                name: item.name,
-                description: item.description ?? null,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-                lineTotal: item.quantity * item.unitPrice,
-                meta: item.meta ?? null,
-            }, liveRules, menu?.category?.slug || item.category || null);
-            return { item, menu, priced };
-        });
-        const total = lines.reduce((sum, l) => sum + l.priced.lineTotal, 0);
-        const result = await prisma_1.prisma.$transaction(async (tx) => {
-            let sessionId = null;
-            let round = null;
-            let session = null;
-            if (mode === 'DINE' && data.tableNumber) {
-                session = await (0, foodOrders_1.ensureDineSession)(tx, {
-                    tableNumber: data.tableNumber,
-                    customerName: data.customerName,
-                    customerPhone: data.customerPhone,
-                });
-                sessionId = session.id;
-                const maxRound = session.orders.reduce((max, o) => Math.max(max, o.round || 0), 0);
-                round = maxRound + 1;
-            }
-            const number = await (0, foodOrders_1.nextFoodOrderNumber)(tx);
-            const order = await tx.foodOrder.create({
-                data: {
-                    number,
-                    mode,
-                    status: client_1.FoodOrderStatus.SENT,
-                    customerName: data.customerName,
-                    customerPhone: data.customerPhone,
-                    tableNumber: mode === 'DINE' ? data.tableNumber ?? null : null,
-                    address: mode === 'DELIVERY' ? String(data.address || '').trim() : null,
-                    customerNote: String(data.customerNote || '').trim() || null,
-                    total,
-                    sessionId,
-                    round,
-                    items: {
-                        create: lines.map(({ item, menu, priced }) => ({
-                            name: priced.name,
-                            description: priced.description,
-                            quantity: priced.quantity,
-                            unitPrice: priced.unitPrice,
-                            lineTotal: priced.lineTotal,
-                            kind: item.kind,
-                            catalogKey: item.catalogKey ?? null,
-                            meta: priced.meta ?? undefined,
-                            gstRate: menu?.gstRate ?? 5,
-                            priceIncludesGst: menu?.priceIncludesGst ?? true,
-                        })),
-                    },
-                },
-                include: {
-                    items: true,
-                    session: { select: { id: true, code: true, status: true } },
-                },
-            });
-            const lowStock = await (0, stock_1.deductStockForOrder)(tx, order.id, (0, orderLines_1.stockUsesFor)(lines.map((l) => ({ quantity: l.item.quantity, menu: l.menu }))));
-            if (sessionId) {
-                session = await tx.tableSession.findUniqueOrThrow({
-                    where: { id: sessionId },
-                    include: foodOrders_1.sessionInclude,
-                });
-            }
-            return { order, session, lowStock };
-        });
-        const orderPayload = (0, foodOrders_1.serializeFoodOrder)(result.order);
-        (0, events_1.publishCafeEvent)('order.created', { order: orderPayload, source: 'qr' });
-        if (result.session) {
-            (0, events_1.publishCafeEvent)('session.updated', { sessionId: result.session.id });
+        const check = await (0, phoneAuth_1.verifyPhoneToken)(req.get('authorization'));
+        if (!check.ok) {
+            return res.status(check.status).json({ error: check.error, otpRequired: check.otpRequired });
         }
-        for (const item of result.lowStock) {
-            (0, events_1.publishCafeEvent)('stock.low', { id: item.id, name: item.name, onHand: item.onHand, unit: item.unit });
+        if (check.phone !== data.customerPhone) {
+            return res.status(403).json({ error: 'Phone number does not match the verified number', otpRequired: true });
         }
-        res.status(201).json({
-            order: orderPayload,
-            session: result.session ? (0, foodOrders_1.serializeTableSession)(result.session) : null,
-        });
+        const priced = await (0, qrOrders_1.priceQrOrder)(data);
+        if (!priced.ok)
+            return res.status(priced.status).json(priced.body);
+        res.status(201).json(await (0, qrOrders_1.placeQrOrder)(data, mode, priced.lines));
     }
     catch (err) {
         next(err);

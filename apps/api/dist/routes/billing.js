@@ -10,6 +10,10 @@ const events_1 = require("../lib/events");
 const pricing_1 = require("../lib/pricing");
 const stock_1 = require("../lib/stock");
 const orderLines_1 = require("../lib/orderLines");
+const menuOptions_1 = require("../lib/menuOptions");
+const auth_1 = require("../middleware/auth");
+const audit_1 = require("../lib/audit");
+const settings_1 = require("../lib/settings");
 const router = (0, express_1.Router)();
 const phoneSchema = zod_1.z
     .string()
@@ -29,6 +33,7 @@ const cartLineSchema = zod_1.z.object({
     gstRate: zod_1.z.coerce.number().min(0).max(40).optional(),
     priceIncludesGst: zod_1.z.boolean().optional(),
     kind: zod_1.z.enum(['item', 'pizza']).optional().default('item'),
+    options: menuOptions_1.optionPicksSchema.optional().nullable(),
 });
 const takeawaySchema = zod_1.z.object({
     customerName: zod_1.z.string().trim().max(80).optional().nullable(),
@@ -125,21 +130,32 @@ async function resolveCartItems(items) {
     }
     return items.map((item) => {
         const menu = item.menuItemId ? byId.get(item.menuItemId) : undefined;
-        const basePrice = menu?.price ?? item.unitPrice ?? 0;
+        let basePrice = menu?.price ?? item.unitPrice ?? 0;
+        let description = item.description ?? null;
+        let meta = null;
+        const groups = menu ? (0, menuOptions_1.parseMenuOptions)(menu.options) : [];
+        if (menu && groups.length) {
+            const picked = (0, menuOptions_1.resolveOptionPicks)(menu.name, groups, item.options);
+            if (!picked.ok)
+                throw new CartError(picked.error);
+            basePrice += picked.extra;
+            description = [picked.label, description].filter(Boolean).join(' · ').slice(0, 400) || null;
+            meta = { options: picked.picks };
+        }
         const priced = (0, pricing_1.priceLineForHappyHour)({
             name: item.name || menu?.name || 'Item',
-            description: item.description ?? null,
+            description,
             quantity: item.quantity,
             unitPrice: basePrice,
             lineTotal: item.quantity * basePrice,
-            meta: null,
+            meta,
         }, menu ? liveRules : [], menu?.category?.slug ?? null);
         return {
             ...priced,
             kind: item.kind || 'item',
             catalogKey: item.catalogKey ?? menu?.catalogKey ?? null,
             gstRate: item.gstRate ?? menu?.gstRate ?? 5,
-            priceIncludesGst: item.priceIncludesGst ?? menu?.priceIncludesGst ?? true,
+            priceIncludesGst: item.priceIncludesGst ?? menu?.priceIncludesGst ?? false,
             menu,
         };
     });
@@ -154,6 +170,54 @@ function lowStockEvents(items) {
 }
 router.get('/shop', (_req, res) => {
     res.json({ shop: (0, billing_1.shopConfig)() });
+});
+/** `enabled` is the staff master switch; `open` is whether customers can order right now. */
+async function orderingResponse() {
+    const s = await (0, settings_1.qrOrderingState)();
+    return { enabled: s.manual, schedule: s.schedule, inHours: s.inHours, open: s.open, message: s.message };
+}
+router.get('/ordering', async (_req, res, next) => {
+    try {
+        res.json(await orderingResponse());
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/ordering', (0, auth_1.requireMenuAccess)('billing'), async (req, res, next) => {
+    try {
+        const { enabled } = zod_1.z.object({ enabled: zod_1.z.boolean() }).parse(req.body);
+        await (0, settings_1.setQrOrderingEnabled)(enabled);
+        await (0, audit_1.writeAudit)({
+            actor: req.admin,
+            action: enabled ? 'resumed' : 'paused',
+            entity: 'qr_ordering',
+        });
+        (0, events_1.publishCafeEvent)('ordering.updated', { enabled });
+        res.json(await orderingResponse());
+    }
+    catch (err) {
+        next(err);
+    }
+});
+const hm = zod_1.z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour)');
+/** Auto open/close hours (IST) for the order app. */
+router.put('/ordering/schedule', (0, auth_1.requireMenuAccess)('billing'), async (req, res, next) => {
+    try {
+        const schedule = zod_1.z.object({ enabled: zod_1.z.boolean(), open: hm, close: hm }).parse(req.body);
+        await (0, settings_1.setQrOrderingSchedule)(schedule);
+        await (0, audit_1.writeAudit)({
+            actor: req.admin,
+            action: 'schedule_updated',
+            entity: 'qr_ordering',
+            meta: schedule,
+        });
+        (0, events_1.publishCafeEvent)('ordering.updated', { enabled: (await (0, settings_1.qrOrderingState)()).manual });
+        res.json(await orderingResponse());
+    }
+    catch (err) {
+        next(err);
+    }
 });
 router.get('/menu', async (_req, res, next) => {
     try {
@@ -184,6 +248,7 @@ router.get('/menu', async (_req, res, next) => {
                     id: cat.id,
                     name: cat.name,
                     slug: cat.slug,
+                    groupName: cat.groupName,
                     note: cat.note,
                     items: cat.items
                         .filter((item) => !(0, stock_1.isOutOfStock)(item))
@@ -192,10 +257,12 @@ router.get('/menu', async (_req, res, next) => {
                         return {
                             id: item.id,
                             name: item.name,
+                            code: item.code,
                             price,
                             basePrice: item.price,
                             happyHourPercent: price !== item.price ? rule?.discountPercent ?? null : null,
                             note: item.note,
+                            options: (0, menuOptions_1.parseMenuOptions)(item.options),
                             catalogKey: item.catalogKey,
                             gstRate: item.gstRate,
                             priceIncludesGst: item.priceIncludesGst,
@@ -228,28 +295,18 @@ router.get('/open-tabs', async (_req, res, next) => {
     }
 });
 /** Live floor map: active tables + open dine-in sessions by orderNumber. */
+/** Billing floor shows T1…T{n} by QR table number, independent of the booking spaces' table records. */
+const FLOOR_TABLE_COUNT = 15;
 router.get('/floor', async (_req, res, next) => {
     try {
-        const [tables, sessions] = await Promise.all([
-            prisma_1.prisma.cafeTable.findMany({
-                where: { active: true },
-                include: { space: true },
-                orderBy: [
-                    { space: { sortOrder: 'asc' } },
-                    { sortOrder: 'asc' },
-                    { orderNumber: 'asc' },
-                    { label: 'asc' },
-                ],
-            }),
-            prisma_1.prisma.tableSession.findMany({
-                where: {
-                    status: { in: foodOrders_1.ACTIVE_SESSION_STATUSES },
-                    saleKind: client_1.SaleKind.DINE_IN,
-                    tableNumber: { not: null },
-                },
-                include: billing_1.billingSessionInclude,
-            }),
-        ]);
+        const sessions = await prisma_1.prisma.tableSession.findMany({
+            where: {
+                status: { in: foodOrders_1.ACTIVE_SESSION_STATUSES },
+                saleKind: client_1.SaleKind.DINE_IN,
+                tableNumber: { not: null },
+            },
+            include: billing_1.billingSessionInclude,
+        });
         const calls = await prisma_1.prisma.waiterCall.findMany({
             where: { status: 'PENDING' },
             select: { tableNumber: true, createdAt: true },
@@ -258,23 +315,29 @@ router.get('/floor', async (_req, res, next) => {
         const byTable = new Map(sessions
             .filter((s) => s.tableNumber != null)
             .map((s) => [s.tableNumber, s]));
+        // Open tabs on numbers above the fixed range stay visible so they can still be billed.
+        const numbers = new Set(Array.from({ length: FLOOR_TABLE_COUNT }, (_, i) => i + 1));
+        for (const n of byTable.keys())
+            numbers.add(n);
         res.json({
-            tables: tables.map((t) => {
-                const session = t.orderNumber != null ? byTable.get(t.orderNumber) || null : null;
+            tables: [...numbers]
+                .sort((a, b) => a - b)
+                .map((n) => {
+                const session = byTable.get(n) || null;
                 return {
-                    id: t.id,
-                    label: t.label,
-                    orderNumber: t.orderNumber,
-                    seats: t.seats,
-                    spaceId: t.spaceId,
-                    space: t.space?.name ?? null,
+                    id: `table-${n}`,
+                    label: `T${n}`,
+                    orderNumber: n,
+                    seats: null,
+                    spaceId: null,
+                    space: null,
                     status: session
                         ? session.status === client_1.TableSessionStatus.BILL_REQUESTED
                             ? 'bill_requested'
                             : 'occupied'
                         : 'free',
                     session: session ? (0, foodOrders_1.serializeTableSession)(session) : null,
-                    waiterCallAt: t.orderNumber != null ? callByTable.get(t.orderNumber) ?? null : null,
+                    waiterCallAt: callByTable.get(n) ?? null,
                 };
             }),
         });
@@ -290,24 +353,27 @@ router.post('/open-tab', async (req, res, next) => {
             ? await prisma_1.prisma.cafeTable.findFirst({
                 where: { id: data.tableId, active: true },
             })
-            : await prisma_1.prisma.cafeTable.findFirst({
-                where: { active: true, orderNumber: data.tableNumber },
-            });
-        if (!table) {
+            : null;
+        if (data.tableId && !table) {
             return res.status(404).json({ error: 'Table not found or inactive' });
         }
         const session = await prisma_1.prisma.$transaction(async (tx) => {
-            let tableNumber = table.orderNumber;
-            if (tableNumber == null) {
-                tableNumber = await nextFreeOrderNumber(tx);
-                await tx.cafeTable.update({
-                    where: { id: table.id },
-                    data: { orderNumber: tableNumber },
-                });
+            let tableNumber = data.tableNumber;
+            if (table) {
+                if (table.orderNumber != null) {
+                    tableNumber = table.orderNumber;
+                }
+                else {
+                    tableNumber = await nextFreeOrderNumber(tx);
+                    await tx.cafeTable.update({
+                        where: { id: table.id },
+                        data: { orderNumber: tableNumber },
+                    });
+                }
             }
             const coverCount = data.coverCount != null && data.coverCount > 0
                 ? data.coverCount
-                : table.seats || 1;
+                : table?.seats || 1;
             const opened = await (0, foodOrders_1.ensureDineSession)(tx, {
                 tableNumber,
                 customerName: data.customerName?.trim() || 'Guest',
@@ -453,7 +519,7 @@ router.post('/sessions/:id/items', async (req, res, next) => {
             return res.status(409).json({ error: 'Not a dine-in tab' });
         }
         const lines = await resolveCartItems(data.items);
-        const orderTotal = lines.reduce((s, l) => s + l.lineTotal, 0);
+        const orderTotal = (0, billing_1.grossRupees)((0, billing_1.toLineInputs)(lines));
         const customerName = data.customerName?.trim() || existing.customerName || 'Guest';
         const customerPhone = data.customerPhone || existing.customerPhone || '0000000000';
         const session = await prisma_1.prisma.$transaction(async (tx) => {
@@ -511,7 +577,12 @@ router.post('/sessions/:id/items', async (req, res, next) => {
             return { updated, lowStock, orderId: order.id };
         });
         sessionEvent(session.updated.id, 'round');
-        (0, events_1.publishCafeEvent)('order.created', { orderId: session.orderId, source: 'pos' });
+        const sentOrder = session.updated.orders.find((o) => o.id === session.orderId);
+        (0, events_1.publishCafeEvent)('order.created', {
+            orderId: session.orderId,
+            order: sentOrder ? (0, foodOrders_1.serializeFoodOrder)(sentOrder) : undefined,
+            source: 'pos',
+        });
         lowStockEvents(session.lowStock);
         res.status(201).json({ session: (0, foodOrders_1.serializeTableSession)(session.updated) });
     }
@@ -561,7 +632,7 @@ router.post('/takeaway', async (req, res, next) => {
                                     customerName: data.customerName?.trim() || 'Takeaway',
                                     customerPhone: data.customerPhone || '0000000000',
                                     tableNumber: null,
-                                    total: lines.reduce((s, l) => s + l.lineTotal, 0),
+                                    total: totals.grossTotal,
                                     round: 1,
                                     servedAt: now,
                                     items: {
