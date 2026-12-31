@@ -86,6 +86,8 @@
         items.push({
           id: i.catalogKey || i.id,
           cat: slug,
+          cafePick: i.cafePick,
+          imageUrl: i.imageUrl || '',
           name: i.name,
           emoji: emojiFor(i.name, slug),
           desc: i.note || '',

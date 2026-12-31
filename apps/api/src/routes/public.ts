@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { bannerPublic } from './orderBanners';
+import { loadCafePicks } from '../lib/cafePicks';
 import { BookingType, FoodOrderStatus, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -102,11 +103,13 @@ router.get('/menu', async (_req, res, next) => {
         },
       },
     });
+    const isPick = await loadCafePicks();
     res.json({
       categories: categories.map((cat) => ({
         ...cat,
         items: cat.items.map(({ imageUpdatedAt, ...item }) => ({
           ...item,
+          cafePick: isPick(item),
           options: parseMenuOptions(item.options),
           imageUrl: menuItemImagePath({ id: item.id, imageUpdatedAt }),
         })),

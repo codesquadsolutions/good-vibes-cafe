@@ -1280,8 +1280,11 @@
 
   function pageMenu() {
     let filter = '';
-    const picks = [...dishPhotos.keys()].map(id => MENU.find(m => m.id === id))
-      .filter(m => m && !isHeld(m.id)).slice(0, 6);
+    // Only the offline and legacy menus lack the admin selection field.
+    const selected = MENU.some(m => typeof m.cafePick === 'boolean')
+      ? MENU.filter(m => m.cafePick)
+      : [...dishPhotos.keys()].map(id => MENU.find(m => m.id === id)).filter(Boolean).slice(0, 6);
+    const picks = selected.filter(m => !isHeld(m.id));
 
     const chip = (key, name) => `<button data-filter="${esc(key)}" aria-pressed="${!key}">${esc(name)}</button>`;
     const groups = menuGroups();
@@ -1457,9 +1460,10 @@
     const held = isHeld(m.id) || (m.preset && isHeld(m.preset));
     const canCustomise = !held && canCustomiseItem(m);
     const customised = canCustomise ? customisedQty(m.id) : 0;
-    const photo = dishPhotos.get(m.id);
+    const localPhoto = dishPhotos.get(m.id);
+    const photo = m.imageUrl ? API.base + m.imageUrl : localPhoto ? `img/food-${localPhoto}-640.webp` : '';
     return `<div class="item${held ? ' sold-out' : ''}${canCustomise ? ' has-addons' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
-      <div class="dish-art">${photo ? `<img src="img/food-${photo}-640.webp" alt="" loading="lazy">` : m.emoji}</div>
+      <div class="dish-art">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : m.emoji}</div>
       <div class="info">
         <div class="badges">${m.veg ? '<span class="veg"></span>' : ''}${m.popular ? '<span class="tag">Bestseller</span>' : ''}${held ? '<span class="tag sold">Sold out</span>' : ''}</div>
         <div class="name">${esc(m.name)}</div>

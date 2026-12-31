@@ -52,7 +52,7 @@ export default function OrderBanners() {
   return (
     <section className="page-section">
       <div className="panel form-panel">
-        <h2>Order banners</h2>
+        <h2>Offer Banners</h2>
         <p className="muted">Slides appear in number order before the pizza banner. Use a wide image (1200 × 500 px). Set discounts separately in Happy Hour.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {[1, 2, 3, 4, 5].map(String).map(id => (

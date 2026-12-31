@@ -100,7 +100,7 @@ function saveStoredProfile(adminId, profile) {
 }
 
 /** Pages that share another page's permission instead of having their own. */
-const MENU_ACCESS_ALIASES = { categories: 'menu' };
+const MENU_ACCESS_ALIASES = { categories: 'menu', banners: 'happyhour' };
 
 function canAccessMenu(admin, page) {
   if (!admin) return false;
@@ -586,6 +586,7 @@ export default function App() {
   const [tables, setTables] = useState([]);
   const [offers, setOffers] = useState([]);
   const [menuCategories, setMenuCategories] = useState([]);
+  const [savingPick, setSavingPick] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -1218,6 +1219,18 @@ export default function App() {
         items: (cat.items || []).map((row) => (row.id === item.id ? { ...row, ...item } : row)),
       })),
     );
+  };
+
+  const handleCafePick = async (item, checked) => {
+    setSavingPick(item.id);
+    try {
+      const saved = await adminApi.setCafePick(item.id, checked);
+      replaceMenuItemInState({ id: item.id, cafePick: saved.cafePick });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save Café picks');
+    } finally {
+      setSavingPick('');
+    }
   };
 
   const handleQuickMenuImage = async (item, e) => {
@@ -2055,6 +2068,14 @@ export default function App() {
                   <span className="dock-link-label">Happy Hour</span>
                 </button>
               )}
+              {canAccessMenu(admin, 'banners') && (
+                <button type="button" className={`dock-link ${tab === 'banners' ? 'active' : ''}`}
+                  style={{ '--i': 13 }} data-dock data-tip="Offer Banners" aria-label="Offer Banners"
+                  aria-current={tab === 'banners' ? 'page' : undefined} onClick={() => goTab('banners')}>
+                  <ImagePlus size={18} />
+                  <span className="dock-link-label">Offer Banners</span>
+                </button>
+              )}
             </div>
 
             {(canAccessMenu(admin, 'reports') || canAccessMenu(admin, 'gst')) && (
@@ -2219,11 +2240,9 @@ export default function App() {
             />
           )}
 
+          {tab === 'banners' && canAccessMenu(admin, 'banners') && <OrderBanners />}
           {tab === 'happyhour' && canAccessMenu(admin, 'happyhour') && (
-            <>
-              <OrderBanners />
-              <HappyHourPanel onError={(message) => setError(message)} />
-            </>
+            <HappyHourPanel onError={(message) => setError(message)} />
           )}
 
           {tab === 'reports' && canAccessMenu(admin, 'reports') && (
@@ -3956,6 +3975,13 @@ export default function App() {
                                           </span>
                                         ) : null}
                                       </button>
+                                      <label className="menu-pick">
+                                        <input type="checkbox" checked={!!item.cafePick}
+                                          aria-label={`Café picks: ${item.name}`}
+                                          disabled={!!savingPick}
+                                          onChange={e => handleCafePick(item, e.target.checked)} />
+                                        {savingPick === item.id ? 'Saving…' : 'Café picks'}
+                                      </label>
                                       <label
                                         className={`menu-row-thumb menu-tile-thumb${imageUrl ? ' has-image' : ''}${isUploading ? ' is-busy' : ''}`}
                                         title={imageUrl ? 'Change photo' : 'Upload photo'}

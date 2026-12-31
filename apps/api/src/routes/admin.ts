@@ -32,6 +32,7 @@ import {
 import billingRouter from './billing';
 import opsRouter from './ops';
 import { bannerAdmin } from './orderBanners';
+import { loadCafePicks, pickKey } from '../lib/cafePicks';
 import reportsRouter from './reports';
 import { publishCafeEvent, subscribeCafeEvents } from '../lib/events';
 import { restockOrderLine, reverseStockForOrders } from '../lib/stock';
@@ -1326,10 +1327,29 @@ router.get('/menu/categories', async (_req, res, next) => {
         },
       },
     });
-    res.json({ categories });
+    const isPick = await loadCafePicks();
+    res.json({ categories: categories.map(cat => ({
+      ...cat, items: cat.items.map(item => ({ ...item, cafePick: isPick(item) })),
+    })) });
   } catch (err) {
     next(err);
   }
+});
+
+router.put('/menu/items/:id/cafe-pick', requireMenuAccess('menu'), async (req, res, next) => {
+  try {
+    const { cafePick } = z.object({ cafePick: z.boolean() }).parse(req.body);
+    const item = await prisma.menuItem.findUnique({
+      where: { id: String(req.params.id) }, select: { id: true },
+    });
+    if (!item) return res.status(404).json({ error: 'Menu item not found' });
+    const key = pickKey(item.id);
+    await prisma.appSetting.upsert({
+      where: { key }, create: { key, value: cafePick }, update: { value: cafePick },
+    });
+    publishCafeEvent('menu.updated', { itemId: item.id });
+    res.json({ id: item.id, cafePick });
+  } catch (err) { next(err); }
 });
 
 router.post('/menu/categories', async (req, res, next) => {
@@ -1653,7 +1673,10 @@ router.delete('/menu/items/:id', async (req: AuthedRequest, res, next) => {
       return res.status(404).json({ error: 'Menu item not found' });
     }
 
-    await prisma.menuItem.delete({ where: { id: req.params.id } });
+    await prisma.$transaction([
+      prisma.menuItem.delete({ where: { id: existing.id } }),
+      prisma.appSetting.deleteMany({ where: { key: pickKey(existing.id) } }),
+    ]);
     await writeAudit({
       actor: req.admin,
       action: 'deleted',

@@ -114,6 +114,9 @@ export const adminApi = {
   redeemOffer: (id) =>
     request(`/api/admin/offers/${id}/redeem`, { method: 'POST' }),
   menuCategories: () => request('/api/admin/menu/categories'),
+  setCafePick: (id, cafePick) => request(`/api/admin/menu/items/${id}/cafe-pick`, {
+    method: 'PUT', body: JSON.stringify({ cafePick }),
+  }),
   createMenuCategory: (data) =>
     request('/api/admin/menu/categories', {
       method: 'POST',
