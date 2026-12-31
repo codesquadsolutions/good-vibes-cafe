@@ -31,6 +31,7 @@ import {
 } from '../lib/foodOrders';
 import billingRouter from './billing';
 import opsRouter from './ops';
+import { bannerAdmin } from './orderBanners';
 import reportsRouter from './reports';
 import { publishCafeEvent, subscribeCafeEvents } from '../lib/events';
 import { restockOrderLine, reverseStockForOrders } from '../lib/stock';
@@ -336,6 +337,7 @@ router.post('/login', async (req, res, next) => {
 });
 
 router.use(adminAuthMiddleware);
+router.use(bannerAdmin);
 router.use('/billing', billingRouter);
 router.use(opsRouter);
 router.use(reportsRouter);

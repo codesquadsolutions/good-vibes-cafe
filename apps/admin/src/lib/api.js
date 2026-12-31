@@ -250,6 +250,12 @@ export const adminApi = {
   menuItemHistory: (id) => request(`/api/admin/menu/items/${id}/history`),
 
   happyHours: () => request('/api/admin/happy-hours'),
+  banners: () => request('/api/order-banners'),
+  publishBanner: (slot, alt, blob) =>
+    request(`/api/admin/order-banners/${slot}?alt=${encodeURIComponent(alt)}`, {
+      method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob,
+    }),
+  removeBanner: slot => request(`/api/admin/order-banners/${slot}`, { method: 'DELETE' }),
   createHappyHour: (data) =>
     request('/api/admin/happy-hours', { method: 'POST', body: JSON.stringify(data) }),
   updateHappyHour: (id, data) =>

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { bannerPublic } from './orderBanners';
 import { BookingType, FoodOrderStatus, TableSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -21,6 +22,7 @@ import { parseMenuOptions } from '../lib/menuOptions';
 import { qrOrderingState } from '../lib/settings';
 
 const router = Router();
+router.use(bannerPublic);
 
 const createBookingSchema = z.object({
   type: z.nativeEnum(BookingType).default(BookingType.TABLE),

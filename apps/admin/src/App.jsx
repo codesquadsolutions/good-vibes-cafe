@@ -45,6 +45,7 @@ import BillingPanel from './BillingPanel';
 import EightySixPanel from './EightySixPanel';
 import GstPanel from './GstPanel';
 import HappyHourPanel from './HappyHourPanel';
+import OrderBanners from './OrderBanners';
 import InventoryPanel from './InventoryPanel';
 import KitchenPanel from './KitchenPanel';
 import LiveAlerts from './LiveAlerts';
@@ -2219,7 +2220,10 @@ export default function App() {
           )}
 
           {tab === 'happyhour' && canAccessMenu(admin, 'happyhour') && (
-            <HappyHourPanel onError={(message) => setError(message)} />
+            <>
+              <OrderBanners />
+              <HappyHourPanel onError={(message) => setError(message)} />
+            </>
           )}
 
           {tab === 'reports' && canAccessMenu(admin, 'reports') && (

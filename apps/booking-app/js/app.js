@@ -1209,33 +1209,126 @@
     return groups.filter((g) => g.cats.length);
   }
 
+  const dishPhotos = new Map([
+    ['oriental-magic', 6], ['double-decker-cheese-nachos', 1], ['cappuccino', 5],
+    ['arrabbiata', 3], ['masala-fries', 4], ['mochaccino', 2], ['latte', 5],
+  ]);
+
+  function startOffers(el) {
+    const track = $('.offer-track', el);
+    const dots = $('.offer-dots', el);
+    const toggle = $('.offer-toggle', el);
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let paused = reduced;
+    let timer;
+    const index = () => Math.round(track.scrollLeft / (track.clientWidth || 1));
+    function move(i) {
+      track.scrollTo({ left: i * track.clientWidth, behavior: reduced ? 'instant' : 'smooth' });
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (!paused && track.children.length > 1 && !document.hidden) {
+        timer = setTimeout(() => move((index() + 1) % track.children.length), 5500);
+      }
+    }
+    function update() {
+      const active = index();
+      Array.from(dots.children).forEach((dot, i) => dot.setAttribute('aria-current', String(i === active)));
+      schedule();
+    }
+    function controls() {
+      toggle.textContent = paused ? '▶' : 'Ⅱ';
+      toggle.setAttribute('aria-label', paused ? 'Play slideshow' : 'Pause slideshow');
+      toggle.parentElement.hidden = track.children.length < 2;
+      dots.replaceChildren(...Array.from(track.children, (_, i) => {
+        const dot = document.createElement('button');
+        dot.setAttribute('aria-label', 'Show slide ' + (i + 1));
+        dot.onclick = () => move(i);
+        return dot;
+      }));
+      update();
+    }
+    toggle.onclick = () => { paused = !paused; controls(); };
+    track.addEventListener('scroll', update, { passive: true });
+    track.addEventListener('pointerdown', () => clearTimeout(timer));
+    track.addEventListener('pointerup', schedule);
+    track.addEventListener('pointercancel', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    controls();
+    cleanup = () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+    API.banners().then(({ banners }) => {
+      if (!track.isConnected || !banners?.length) return;
+      const slides = banners.map(({ slot, version, alt }) => {
+        const img = new Image();
+        img.alt = alt;
+        img.onerror = () => {
+          if (!track.isConnected) return;
+          img.remove();
+          controls();
+        };
+        img.src = API.base + '/api/order-banners/' + slot + '?v=' + version;
+        return img;
+      });
+      track.prepend(...slides);
+      track.scrollLeft = 0;
+      controls();
+    }).catch(() => {}); // Built-in slides also work offline.
+  }
+
   function pageMenu() {
+    let filter = '';
+    const picks = [...dishPhotos.keys()].map(id => MENU.find(m => m.id === id))
+      .filter(m => m && !isHeld(m.id)).slice(0, 6);
+
+    const chip = (key, name) => `<button data-filter="${esc(key)}" aria-pressed="${!key}">${esc(name)}</button>`;
     const groups = menuGroups();
+    const categories = groups.flatMap(g => g.cats);
     const el = mount(
       `${topbar(brand, '', tableChipHtml() + callBtn())}
-       <div class="menu-hero"><h1 class="title">What are you <em>craving?</em></h1></div>
+       <section class="offer-slider" aria-label="Café offers" aria-roledescription="carousel">
+       <div class="offer-track">
+       <button class="order-banner" data-build>
+         <span>Make your<br><em>own pizza</em></span>
+         <strong>Start building ${I.arrow}</strong>
+       </button>
+       ${picks.length ? `<button class="order-banner picks-banner" data-filter="@picks">
+         <span>Explore<br><em>Café picks</em></span>
+         <strong>See all ${I.arrow}</strong>
+       </button>` : ''}
+       </div>
+       <div class="offer-controls"><div class="offer-dots"></div><button class="offer-toggle"></button></div>
+       </section>
        <div id="hh-slot">${happyBannerHtml()}</div>
-       <label class="search">${I.search}<input id="q" type="search" placeholder="Search coffee, pizza, brownie\u2026" autocomplete="off"></label>
+       <div class="menu-tools"><div class="search">${I.search}<input id="q" type="search" placeholder="Search coffee, pizza, brownie\u2026" autocomplete="off" aria-label="Search menu">
+         <button data-menu-fab aria-label="Browse categories">${I.menu}</button></div>
+         <div class="menu-chips">${chip('', 'All')}${picks.length ? chip('@picks', 'Café picks') : ''}
+           ${categories.map(c => chip(c.id, c.name)).join('')}</div>
+       </div>
        <div id="list"></div>
        <div style="height:${cartCount() ? 170 : 100}px"></div>`,
-      (cartCount() ? `<div class="dock with-nav">${cartBar()}</div>` : '') +
-        `<button type="button" class="menu-fab" data-menu-fab aria-label="Browse menu categories">${I.menu}<span>Menu</span></button>`,
+      cartCount() ? `<div class="dock with-nav">${cartBar()}</div>` : '',
       { nav: 'menu' }
     );
 
     const list = $('#list', el);
+    startOffers(el);
     function renderList(q) {
       q = (q || '').trim().toLowerCase();
       let html = '';
-      if (!q || 'make build your own custom pizza'.includes(q)) {
-        html += `<div class="section"><button class="build-card" data-build="">
-          <div class="pz">${Pizza.svg({ mozzarella: 1, zucchini: 1, peppers: 1, olives: 1, basil: 1, tomato: 1 }, { baked: true })}</div>
-          <div><h3>Make your <span class="accent" style="font-style:italic">own pizza</span></h3><p>Pick toppings, watch it bake.</p>
-          <span class="go">Start building ${I.arrow}</span></div></button></div>`;
+      if (!q && picks.length && (!filter || filter === '@picks')) {
+        html = `<section class="section"><h2>Café picks <button class="see-picks" data-filter="${filter ? '' : '@picks'}">${filter ? 'Full menu' : 'See all'} ${I.arrow}</button></h2>
+          <div class="dish-rail${filter ? ' expanded' : ''}">${picks.map(itemHtml).join('')}</div></section>`;
+      }
+      if (q && 'make build your own custom pizza'.includes(q)) {
+        html += '<div class="section"><button class="build-card" data-build>Make your own pizza</button></div>';
       }
       groups.forEach(g => {
         const subs = [];
         g.cats.forEach(c => {
+          if (filter && filter !== c.id) return;
           let items = '';
           if (c.id === 'pizza') {
             const pres = P.presets.filter(p => !q || (p.name + ' ' + p.desc + ' pizza').toLowerCase().includes(q));
@@ -1252,7 +1345,7 @@
         });
         if (!subs.length) return;
         const body = subs.map(({ c, items }) => (g.cats.length > 1 ? `<h3 class="sub-head" id="cat-${c.id}">${esc(c.name)}</h3>` : '') + items).join('');
-        html += `<div class="section" data-sec="${g.id}"><h2 id="sec-${g.id}">${g.name}</h2>${body}</div>`;
+        html += `<div class="section" data-sec="${g.id}"><h2 id="sec-${g.id}">${esc(g.name)}</h2>${body}</div>`;
       });
       list.innerHTML = html || `<div class="empty"><div class="big">\uD83E\uDD14</div>Nothing matches "${esc(q)}".<br>Try another word.</div>`;
     }
@@ -1262,13 +1355,23 @@
       renderList($('#q', el).value);
     };
 
-    $('#q', el).addEventListener('input', e => renderList(e.target.value));
+    const chips = $('.menu-chips', el);
+    function selectFilter(key, query = '') {
+      filter = key;
+      $('#q', el).value = query;
+      for (const button of chips.children) {
+        button.setAttribute('aria-pressed', String(button.dataset.filter === key));
+      }
+      if (!key) chips.scrollLeft = 0;
+      renderList(query);
+    }
+    $('#q', el).addEventListener('input', e => selectFilter('', e.target.value));
 
     const catCount = (c) => (c.id === 'pizza' ? P.presets.length : MENU.filter((m) => m.cat === c.id).length);
     const jumpTo = (target) => {
-      $('#q', el).value = ''; renderList('');
+      selectFilter('');
       const h = $(target, el);
-      if (h) el.scrollTo({ top: h.offsetTop - 92, behavior: 'smooth' });
+      if (h) el.scrollTo({ top: h.offsetTop - $('.topbar', el).offsetHeight - $('.menu-tools', el).offsetHeight, behavior: 'smooth' });
     };
     function openCategorySheet() {
       const rows = groups.map((g) => `
@@ -1288,6 +1391,12 @@
     }
 
     el.parentNode.addEventListener('click', e => {
+      const choice = e.target.closest('[data-filter]');
+      if (choice) {
+        selectFilter(choice.dataset.filter);
+        el.scrollTo({top: $('#list', el).offsetTop - $('.topbar', el).offsetHeight - $('.menu-tools', el).offsetHeight, behavior: 'smooth'});
+        return;
+      }
       if (e.target.closest('[data-menu-fab]')) return openCategorySheet();
       const act = e.target.closest('[data-act]');
       if (act) return handleAct(act.dataset.act);
@@ -1348,14 +1457,16 @@
     const held = isHeld(m.id) || (m.preset && isHeld(m.preset));
     const canCustomise = !held && canCustomiseItem(m);
     const customised = canCustomise ? customisedQty(m.id) : 0;
+    const photo = dishPhotos.get(m.id);
     return `<div class="item${held ? ' sold-out' : ''}${canCustomise ? ' has-addons' : ''}" data-item="${m.id}" ${held ? 'data-held="1"' : ''}>
+      <div class="dish-art">${photo ? `<img src="img/food-${photo}-640.webp" alt="" loading="lazy">` : m.emoji}</div>
       <div class="info">
         <div class="badges">${m.veg ? '<span class="veg"></span>' : ''}${m.popular ? '<span class="tag">Bestseller</span>' : ''}${held ? '<span class="tag sold">Sold out</span>' : ''}</div>
         <div class="name">${esc(m.name)}</div>
         <div class="price">${priceHtml(displayPrice(m), m.cat)}</div>
         <div class="desc">${held ? 'Sold out for now' : esc(m.desc)}</div>
         ${canCustomise ? `<button type="button" class="custom-link" data-custom="${m.id}">Customise${customised ? ` · ${customised} in order` : ''}</button>` : ''}</div>
-      <div class="media"><div class="em">${m.emoji}</div>${itemControlsHtml(m, held)}${canCustomise ? '<small>customisable</small>' : ''}</div></div>`;
+      <div class="media">${itemControlsHtml(m, held)}</div></div>`;
   }
 
   /** Chosen options ("Fried") then add-ons, for cart and order summaries. */
@@ -1481,8 +1592,7 @@
       closeOverlay();
       toast(`${m.emoji} ${esc(m.name)} added`);
       refreshMenuDock();
-      const row = $(`.item[data-item="${m.id}"] .custom-link`);
-      if (row) {
+      for (const row of $$(`.item[data-item="${m.id}"] .custom-link`)) {
         const n = customisedQty(m.id);
         row.textContent = 'Customise' + (n ? ` · ${n} in order` : '');
       }

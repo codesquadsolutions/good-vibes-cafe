@@ -30,6 +30,7 @@
   window.GVC_API = {
     base: API_BASE,
     menu: () => request('/api/menu'),
+    banners: () => request('/api/order-banners'),
     soldOut: () => request('/api/sold-out'),
     ordering: () => request('/api/ordering'),
     createOrder: (payload, phoneToken) =>
