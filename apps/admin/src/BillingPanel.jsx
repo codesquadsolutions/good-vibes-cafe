@@ -66,7 +66,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   /** Free table picked at the counter; its tab is only opened once items are sent. */
   const [pendingTableId, setPendingTableId] = useState('');
   const [mergeIntoId, setMergeIntoId] = useState('');
-  const [discountPercent, setDiscountPercent] = useState(0);
+  const [discountDraft, setDiscountDraft] = useState(null);
   const [tipAmount, setTipAmount] = useState(0);
   const [tipCustom, setTipCustom] = useState(false);
   const [customerName, setCustomerName] = useState('');
@@ -231,7 +231,6 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     if (!selectedTab) return;
     setCustomerName(selectedTab.customerName || '');
     setCustomerPhone(selectedTab.customerPhone || '');
-    setDiscountPercent(selectedTab.discountPercent || 0);
     setTipAmount(selectedTab.tipAmount || 0);
     setTipCustom(selectedTab.tipAmount > 0 && !TIP_PRESETS.includes(selectedTab.tipAmount));
   }, [selectedTab?.id]);
@@ -316,10 +315,21 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     [floorTables, pendingTableId],
   );
 
+  const saleKey = mode === 'takeaway' ? 'takeaway' : selectedTabId || `table:${pendingTableId}`;
+  const discountPercent = discountDraft?.key === saleKey
+    ? discountDraft.percent
+    : selectedTab?.discountPercent ?? 0;
+
+  // Keep the cashier's selection when a free table becomes an open session.
+  const activateSession = (id) => {
+    setDiscountDraft((draft) => draft?.key === saleKey ? { ...draft, key: id } : draft);
+    setSelectedTabId(id);
+    setPendingTableId('');
+  };
+
   useEffect(() => {
     if (!pendingTable?.session) return;
-    setSelectedTabId(pendingTable.session.id);
-    setPendingTableId('');
+    activateSession(pendingTable.session.id);
   }, [pendingTable?.session?.id]);
 
   const hasTarget = !!selectedTabId || !!pendingTable;
@@ -339,7 +349,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
     () => calcPreview(activeLines, discountPercent, tipAmount),
     [activeLines, discountPercent, tipAmount],
   );
-  const stagingPreview = useMemo(() => calcPreview(cart, 0), [cart]);
+  const stagingPreview = useMemo(() => calcPreview(cart, discountPercent), [cart, discountPercent]);
 
   /** `picks` = chosen { group, choice, price } for items with options; omitted opens the picker. */
   const addToCart = (item, picks) => {
@@ -403,6 +413,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
   };
 
   const selectTab = (sessionId) => {
+    if (!sessionId || sessionId !== selectedTabId) setDiscountDraft(null);
     setSelectedTabId(sessionId);
     setPendingTableId('');
     setMergeIntoId('');
@@ -440,8 +451,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
           customerPhone: customerPhone.trim() || null,
         });
         tabId = opened.session.id;
-        setSelectedTabId(tabId);
-        setPendingTableId('');
+        activateSession(tabId);
       }
       const res = await adminApi.billingAddItems(tabId, {
         customerName: customerName.trim() || null,
@@ -527,7 +537,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
 
   const clearSale = () => {
     setCart([]);
-    setDiscountPercent(0);
+    setDiscountDraft(null);
     setTipAmount(0);
     setTipCustom(false);
     setCustomerName('');
@@ -653,6 +663,7 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               className={`btn ${mode === 'takeaway' ? 'btn-dark' : 'btn-outline'}`}
               onClick={() => {
                 setMode('takeaway');
+                if (mode !== 'takeaway') setDiscountDraft(null);
                 setSelectedTabId('');
                 setPendingTableId('');
               }}
@@ -662,7 +673,10 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
             <button
               type="button"
               className={`btn ${mode === 'dine_in' ? 'btn-dark' : 'btn-outline'}`}
-              onClick={() => setMode('dine_in')}
+              onClick={() => {
+                if (mode !== 'dine_in') setDiscountDraft(null);
+                setMode('dine_in');
+              }}
             >
               Dine-in
             </button>
@@ -953,7 +967,8 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
               <select
                 className="select"
                 value={discountPercent}
-                onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                disabled={busy || (mode === 'dine_in' && !hasTarget)}
+                onChange={(e) => setDiscountDraft({ key: saleKey, percent: Number(e.target.value) })}
                 aria-label="Discount"
               >
                 {DISCOUNT_PRESETS.map((p) => (
@@ -974,7 +989,9 @@ export default function BillingPanel({ onError, settleSessionId = null, onSettle
             <div className="billing-staging">
               <div className="billing-staging-head">
                 <strong>New items</strong>
-                <span className="muted">{money(stagingPreview.payable)}</span>
+                <span className="muted">
+                  {discountPercent > 0 && `${discountPercent}% off · `}{money(stagingPreview.payable)}
+                </span>
               </div>
               <ul className="billing-cart-lines">
                 {cart.map((line) => (
